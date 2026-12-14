@@ -1,3 +1,4 @@
+import { groundedSajuMessage, sajuQuickQuestions } from './sajuResponse';
 import { ChatResponse, DocumentResponse, isChatResponseV2 } from '../types/fortune';
 
 const PHRASE_REPLACEMENTS: Array<[RegExp, string]> = [
@@ -61,8 +62,8 @@ function normalizeLineCopy(text: string): string {
   return normalized;
 }
 
-export function normalizeDocumentResponseCopy(response: DocumentResponse): DocumentResponse {
-  return {
+export function normalizeDocumentResponseCopy(response: DocumentResponse, category?: string): DocumentResponse {
+  const normalized = {
     ...response,
     title: normalizeLineCopy(response.title),
     summary: normalizeLineCopy(response.summary),
@@ -71,13 +72,26 @@ export function normalizeDocumentResponseCopy(response: DocumentResponse): Docum
     warnings: response.warnings.map((item) => normalizeLineCopy(item)),
     chatPrompt: normalizeLineCopy(response.chatPrompt),
   };
+  if (category === 'SAJU' && (!normalized.title || !normalized.summary || !normalized.content
+    || !normalized.advice.length || !normalized.warnings.length
+    || [...normalized.advice, ...normalized.warnings].some(item => !item))) {
+    throw new Error('사주 리포트가 완성되지 않았습니다.');
+  }
+  return normalized;
 }
 
-export function normalizeChatResponseCopy(response: ChatResponse): ChatResponse {
+export function normalizeChatResponseCopy(response: ChatResponse, category?: string, profile?: Record<string, unknown>): ChatResponse {
   if (isChatResponseV2(response)) {
+    const message = normalizeLineCopy(response.message);
+    if (category === 'SAJU' && !message) throw new Error('사주 상담 답변이 비어 있습니다.');
+    if (category === 'SAJU') {
+      const answer = groundedSajuMessage(message, profile);
+      const suggestions = /[?？]$|알려주세요[.]?$/.test(answer) ? [] : sajuQuickQuestions(response.nextQuestions);
+      return { message: answer, nextQuestions: suggestions.map(normalizeLineCopy) };
+    }
     return {
       ...response,
-      message: normalizeLineCopy(response.message),
+      message,
       nextQuestions: (response.nextQuestions || []).map((item) => normalizeLineCopy(item)),
     };
   }

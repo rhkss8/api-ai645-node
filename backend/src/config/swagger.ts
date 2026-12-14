@@ -21,7 +21,7 @@ export function getSwaggerOptions() {
       info: {
         title: '포포춘(For Fortune) 운세 API',
         version: '2.0.0',
-        description: 'AI 기반 운세 상담 플랫폼 - 사주, 타로, 꿈해몽, 행운번호 등',
+        description: '운세 상담 플랫폼 - 사주, 타로, 꿈해몽, 행운번호 등',
       },
       servers: [getSwaggerServer()],
       tags: [

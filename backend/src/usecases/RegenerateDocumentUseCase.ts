@@ -5,6 +5,7 @@
 import { PrismaClient } from '@prisma/client';
 import { DocumentFortuneUseCase } from './DocumentFortuneUseCase';
 import { ResultTokenService } from '../services/ResultTokenService';
+import { CustomError } from '../middlewares/errorHandler';
 import { FortuneCategory, FormType, SessionMode } from '../types/fortune';
 
 export interface RegenerateDocumentResult {
@@ -38,81 +39,69 @@ export class RegenerateDocumentUseCase {
       throw new Error('세션을 찾을 수 없거나 문서형 세션이 아닙니다.');
     }
 
-    // 결제 확인 (결제 완료된 세션만 재생성 가능)
-    const paymentDetail = await this.prisma.paymentDetail.findFirst({
-      where: {
-        sessionId: session.id,
-      },
-      include: {
-        session: {
-          include: {
-            user: true,
-          },
-        },
-      },
+    const reservation = await this.prisma.$transaction(async (tx) => {
+      const initialDetail = await tx.paymentDetail.findFirst({ where: { sessionId } });
+      if (!initialDetail) throw new Error('결제 정보를 찾을 수 없습니다.');
+      await tx.$queryRaw`SELECT id FROM payments WHERE id = ${initialDetail.paymentId} FOR UPDATE`;
+      const detail = await tx.paymentDetail.findUnique({ where: { id: initialDetail.id } });
+      const payment = await tx.payment.findUnique({ where: { id: initialDetail.paymentId }, include: { order: true } });
+      const metadata = (payment?.order.metadata as Record<string, unknown>) || {};
+      if (!detail || !payment || payment.status !== 'COMPLETED' || payment.order.status !== 'PAID' ||
+          payment.order.userId !== userId || metadata.productType !== 'DOCUMENT_REPORT' ||
+          metadata.category !== session.category || detail.sessionId !== session.id) {
+        throw new Error('구매한 문서 상품과 세션이 일치하지 않습니다.');
+      }
+      const documentId = detail.documentId || metadata.documentId;
+      if (typeof documentId === 'string') {
+        const document = await tx.documentResult.findUnique({ where: { id: documentId } });
+        if (!document || document.userId !== userId || document.category !== session.category) {
+          throw new Error('기존 문서를 확인할 수 없습니다. 고객 지원에 문의해주세요.');
+        }
+        return { payment, detail, document };
+      }
+      const result = (detail.result as Record<string, unknown>) || {};
+      if (result.generationStatus === 'PENDING' || result.generationStatus === 'COMPLETED') {
+        throw new CustomError('문서 생성 중입니다. 잠시 후 결과를 확인해주세요.', 409, 'INVALID_REQUEST');
+      }
+      if (!session.userInput) throw new Error('세션에 사용자 입력 정보가 없습니다.');
+      await tx.paymentDetail.update({ where: { id: detail.id }, data: {
+        result: { generationStatus: 'PENDING', updatedAt: new Date().toISOString() },
+      } });
+      return { payment, detail, document: null };
     });
 
-    if (!paymentDetail) {
-      throw new Error('결제 정보를 찾을 수 없습니다.');
-    }
-
-    const payment = await this.prisma.payment.findUnique({
-      where: { id: paymentDetail.paymentId },
-      include: { order: true },
-    });
-
-    if (
-      !payment ||
-      payment.status !== 'COMPLETED' ||
-      payment.order.status !== 'PAID'
-    ) {
-      throw new Error('결제가 완료되지 않은 세션입니다.');
-    }
-
-    // 사용자 입력 확인
-    if (!session.userInput) {
-      throw new Error('세션에 사용자 입력 정보가 없습니다.');
-    }
-
-    // 문서 재생성
-    const { documentResponse, documentId } = await this.documentUseCase.execute(
-      userId,
-      session.category as FortuneCategory,
-      session.userInput,
-      session.userData as Record<string, any> | undefined,
-    );
-
-    // 생성된 문서 ID로 조회
-    if (!documentId) {
-      throw new Error('문서 생성에 실패했습니다.');
-    }
-    
-    const document = await this.prisma.documentResult.findUnique({
-      where: {
-        id: documentId,
-      },
-    });
-
+    let document = reservation.document;
     if (!document) {
-      throw new Error('문서 생성에 실패했습니다.');
+      let documentId: string | undefined;
+      try {
+        const generated = await this.documentUseCase.execute(
+          userId, session.category as FortuneCategory, session.userInput!,
+          session.userData as Record<string, any> | undefined,
+        );
+        documentId = generated.documentId;
+        if (!documentId) throw new Error('문서 생성에 실패했습니다.');
+      } catch (error) {
+        await this.prisma.paymentDetail.update({ where: { id: reservation.detail.id }, data: {
+          result: { generationStatus: 'FAILED', errorCode: 'AI_GENERATION_FAILED', updatedAt: new Date().toISOString() },
+        } });
+        throw error;
+      }
+      document = await this.prisma.documentResult.findUnique({ where: { id: documentId } });
+      if (!document) throw new Error('생성된 문서를 확인할 수 없습니다.');
+      // Persistence failure leaves the claim pending: never buy another AI generation blindly.
+      await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM payments WHERE id = ${reservation.payment.id} FOR UPDATE`;
+        const order = await tx.order.findUnique({ where: { id: reservation.payment.orderId } });
+        await tx.paymentDetail.update({ where: { id: reservation.detail.id }, data: {
+          documentId, result: { generationStatus: 'COMPLETED', updatedAt: new Date().toISOString() },
+        } });
+        await tx.order.update({ where: { id: reservation.payment.orderId }, data: {
+          metadata: { ...((order?.metadata as any) || {}), documentId, sessionId },
+        } });
+      });
     }
-
-    await this.prisma.paymentDetail.update({
-      where: { id: paymentDetail.id },
-      data: { documentId: document.id },
-    });
-
-    const orderMetadata = (payment.order.metadata as any) || {};
-    await this.prisma.order.update({
-      where: { id: payment.order.id },
-      data: {
-        metadata: {
-          ...orderMetadata,
-          documentId: document.id,
-          sessionId: session.id,
-        },
-      },
-    });
+    let summary = '';
+    try { summary = JSON.parse(document.content).summary || ''; } catch { /* Legacy plain text has no summary. */ }
 
     // resultToken 생성
     const resultToken = this.resultTokenService.sign({
@@ -126,8 +115,8 @@ export class RegenerateDocumentUseCase {
     return {
       resultToken,
       documentId: document.id,
-      title: documentResponse.title,
-      summary: documentResponse.summary,
+      title: document.title,
+      summary,
     };
   }
 }

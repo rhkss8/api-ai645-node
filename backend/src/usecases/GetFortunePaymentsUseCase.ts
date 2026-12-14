@@ -1,3 +1,5 @@
+import { classifyPaymentHistory } from '../utils/paymentHistoryClassification';
+import { canRecheckPayment, canStartPaidDocument } from '../utils/paymentRecovery';
 /**
  * 운세 결제 내역 조회 UseCase
  * 사용자의 운세 관련 결제 내역을 조회합니다.
@@ -61,6 +63,8 @@ export interface PaymentHistoryItem {
   amount: number;
   status: string;
   payment?: {
+    id: string;
+    canRecheck: boolean;
     status: PaymentStatus;
     payMethod?: string; // 원본 결제 방법 (card, kakao, toss 등)
     payMethodDisplay?: string; // 한글 표시명 (카드결제, 카카오페이, 토스페이 등)
@@ -90,6 +94,7 @@ export interface PaymentHistoryItem {
     hasDocument: boolean;
     documentId?: string | null;
     resultToken?: string | null;
+    canStartDocument: boolean;
     canRegenerate: boolean; // 문서 재생성 가능 여부
   };
   createdAt: Date;
@@ -176,11 +181,39 @@ export class GetFortunePaymentsUseCase {
       } else {
         where.status = status;
       }
-    } else {
-      // 기본 목록에서는 무료 결제와 사용자 취소, 결제 시도(PENDING)를 숨긴다.
-      where.status = {
-        notIn: ['USER_CANCELLED', 'PENDING'],
-      };
+    }
+
+    if (category || mode) {
+      // Classify only lightweight records. Documents/tokens are loaded for the final page below.
+      const candidates = await this.prisma.order.findMany({
+        where,
+        select: { id: true, metadata: true, payment: { select: { id: true } } },
+      });
+      const sessionIds = [...new Set(candidates.map((order) => (order.metadata as any)?.sessionId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0))];
+      const candidatePaymentIds = candidates.flatMap((order) => order.payment ? [order.payment.id] : []);
+      const [sessions, details] = await Promise.all([
+        sessionIds.length ? this.prisma.fortuneSession.findMany({
+          where: { id: { in: sessionIds } }, select: { id: true, category: true, mode: true },
+        }) : [],
+        candidatePaymentIds.length ? this.prisma.paymentDetail.findMany({
+          where: { paymentId: { in: candidatePaymentIds } },
+          select: { paymentId: true, session: { select: { category: true, mode: true } } },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        }) : [],
+      ]);
+      const sessionsById = new Map(sessions.map((session) => [session.id, session]));
+      const detailSessions = new Map<string, (typeof details)[number]['session']>();
+      for (const detail of details) {
+        if (!detailSessions.has(detail.paymentId)) detailSessions.set(detail.paymentId, detail.session);
+      }
+      where.id = { in: candidates.filter((order) => {
+        const metadata = order.metadata as any;
+        const session = sessionsById.get(metadata?.sessionId) ||
+          (order.payment ? detailSessions.get(order.payment.id) : undefined);
+        const classification = classifyPaymentHistory(metadata, session);
+        return (!category || classification.category === category) && (!mode || classification.mode === mode);
+      }).map((order) => order.id) };
     }
 
     // 전체 개수 조회
@@ -192,15 +225,13 @@ export class GetFortunePaymentsUseCase {
       include: {
         payment: true,
       },
-      orderBy: {
-        createdAt: 'desc',
-      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip: (page - 1) * limit,
       take: limit,
     });
 
     // 각 주문에 대해 세션 정보 및 결과 상태 조회
-    const items: (PaymentHistoryItem | null)[] = await Promise.all(
+    const items: PaymentHistoryItem[] = await Promise.all(
       orders.map(async (order) => {
         const metadata = order.metadata as any;
         const sessionId = metadata?.sessionId;
@@ -228,6 +259,7 @@ export class GetFortunePaymentsUseCase {
         if (order.payment) {
           paymentDetail = await this.prisma.paymentDetail.findFirst({
             where: { paymentId: order.payment.id },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
             include: {
               session: {
                 select: {
@@ -249,15 +281,7 @@ export class GetFortunePaymentsUseCase {
           }
         }
 
-        // 카테고리 필터링 (세션이 있고 카테고리 필터가 있는 경우)
-        if (category && session && session.category !== category) {
-          return null; // 필터링에서 제외
-        }
-
-        // 모드 필터링 (세션이 있고 모드 필터가 있는 경우)
-        if (mode && session && session.mode !== mode) {
-          return null; // 필터링에서 제외
-        }
+        const classification = classifyPaymentHistory(metadata, session);
 
         // 결과 상태 확인
         let hasDocument = false;
@@ -307,7 +331,10 @@ export class GetFortunePaymentsUseCase {
               // linked document가 없고 결제가 완료되었으면 재생성 가능
               canRegenerate =
                 order.status === 'PAID' &&
-                order.payment?.status === 'COMPLETED';
+                order.payment?.status === 'COMPLETED' &&
+                !!paymentDetail &&
+                !paymentDetail.documentId && !metadata?.documentId &&
+                !['PENDING', 'COMPLETED'].includes((paymentDetail.result as any)?.generationStatus);
             }
           }
         } else {
@@ -352,6 +379,8 @@ export class GetFortunePaymentsUseCase {
           status: displayStatus,
           payment: order.payment
             ? {
+                id: order.payment.id,
+                canRecheck: canRecheckPayment({ ...order.payment, order }),
                 status: order.payment.status,
                 payMethod: order.payment.payMethod, // 원본 값 (card, kakao, toss 등)
                 payMethodDisplay: getPayMethodDisplay(order.payment.payMethod), // 한글 표시명
@@ -361,9 +390,9 @@ export class GetFortunePaymentsUseCase {
             : undefined,
           metadata: {
             sessionId: session?.id || metadata?.sessionId,
-            category: session?.category || metadata?.category,
+            category: classification.category,
             formType: session?.formType || metadata?.formType,
-            mode: session?.mode || metadata?.mode,
+            mode: classification.mode,
             productId: metadata?.productId,
             productType: metadata?.productType,
             duration: metadata?.duration,
@@ -385,17 +414,15 @@ export class GetFortunePaymentsUseCase {
             documentId,
             resultToken,
             canRegenerate,
+            canStartDocument: canStartPaidDocument({ order, payment: order.payment, session, paymentDetail, hasDocument }),
           },
           createdAt: order.createdAt,
         };
       }),
     );
 
-    // null 제거 (필터링된 항목)
-    const filteredItems = items.filter((item) => item !== null) as PaymentHistoryItem[];
-
     return {
-      items: filteredItems,
+      items,
       total,
       page,
       limit,

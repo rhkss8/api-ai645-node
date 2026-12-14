@@ -5,6 +5,7 @@ import { PrismaClient } from '@prisma/client';
 import { IFortuneSessionRepository } from '../repositories/IFortuneSessionRepository';
 import { FortuneSession } from '../entities/FortuneSession';
 import { SessionMode } from '../types/fortune';
+import { CustomError } from '../middlewares/errorHandler';
 import {
   ADMIN_PAYMENT_BYPASS_REMAINING_SECONDS,
   getAdminPaymentBypassUntil,
@@ -21,11 +22,11 @@ export class GetSessionUseCase {
     let session = await this.sessionRepository.findById(sessionId);
 
     if (!session) {
-      throw new Error('세션을 찾을 수 없습니다.');
+      throw new CustomError('세션을 찾을 수 없습니다.', 404, 'SESSION_NOT_FOUND');
     }
 
     if (session.userId !== userId) {
-      throw new Error('권한이 없습니다.');
+      throw new CustomError('권한이 없습니다.', 403, 'AUTH_REQUIRED');
     }
 
     const now = new Date();

@@ -8,10 +8,11 @@ import { IConversationLogRepository } from '../IConversationLogRepository';
 export class PrismaConversationLogRepository implements IConversationLogRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
-  async create(log: ConversationLog): Promise<ConversationLog> {
+  async create(log: ConversationLog, requestedAt?: Date): Promise<ConversationLog> {
     const created = await this.prisma.conversationLog.create({
       data: {
         id: log.id,
+        ...(requestedAt && { createdAt: requestedAt }),
         sessionId: log.sessionId,
         userInput: log.userInput,
         aiOutput: log.aiOutput,

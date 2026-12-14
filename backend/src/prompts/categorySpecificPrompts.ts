@@ -13,17 +13,9 @@ export const categoryGuidelines: Record<FortuneCategory, {
   [FortuneCategory.SAJU]: {
     name: '사주',
     chatGuidelines: `
-- 사용자의 생년월일시(사주팔자) 정보를 바탕으로 분석
-- 오행(金木水火土) 균형, 용신, 신살 등을 고려
-- 대운, 세운, 월운 등의 흐름 설명
-- 친근하고 이해하기 쉽게 설명`,
+- 사주 용어를 나열하기보다 지금 물은 선택이나 상황과 직접 연결되는 근거를 골라라. 리포트의 상담 안내 문구는 사용자의 고민으로 간주하지 마라.`,
     documentGuidelines: `
-- 사주명식 구성 설명
-- 오행 분석 및 균형 상태
-- 용신과 기신 분석
-- 대운 흐름 및 시기별 운세
-- 실천 조언`,
-    requiredInfo: '생년월일시 정보 필요',
+- 제목과 요약에는 일상어를 써라. 전문 용어는 꼭 필요한 것만 본문에서 처음 한 번 쉬운 말로 풀고 괄호에 같은 단어를 반복하지 마라.`,
   },
   [FortuneCategory.NEW_YEAR]: {
     name: '신년운세',

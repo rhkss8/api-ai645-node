@@ -1,3 +1,4 @@
+import { SAJU_FOLLOWUPS } from '../utils/sajuResponse';
 import { FortuneCategory } from '../types/fortune';
 
 export interface CategoryPromptOverrides {
@@ -8,9 +9,12 @@ export interface CategoryPromptOverrides {
 
 const EMPTY: CategoryPromptOverrides = {};
 
+const SAJU_EVIDENCE = `
+- 현재 연결된 리포트의 해석, 사용자가 밝힌 사실, 새로 추론한 가능성을 구분하라. 다른 문서의 조건이나 과거 답변의 추측을 사실로 옮기지 마라.
+- 임의로 길일·점수·확률을 만들지 마라. 금액과 시간은 입력값과 산식, 단위를 밝혀 계산하라. 운세만으로 계약·투자·건강 등 중대한 결정을 지시하지 마라.`;
+
 /**
  * 채팅형 카테고리 규칙
- * 기본 해석 구조(Scene→Emotion→Flow)는 saju.prompt.ts에서 처리
  * 여기서는 "무엇을 중심으로 볼지"만 정의
  */
 
@@ -19,11 +23,10 @@ export const CHAT_CATEGORY_OVERRIDES: Record<
   CategoryPromptOverrides
 > = {
   [FortuneCategory.SAJU]: {
-    instruction: `
-- 사주는 기질과 시기 흐름을 배경으로 해석하라.
-- 대운, 세운 같은 흐름이 자연스럽게 스며들게 하라.`,
+    instruction: SAJU_EVIDENCE,
     nextStepRules: `
-- 시기 흐름이나 운의 변곡점을 nextQuestions로 이어라.`,
+- nextQuestions는 답변이 완료되거나 확인을 기다릴 때 빈 배열 []로 둔다. 상담자가 확인할 질문은 message 본문에만 쓴다.
+- 추가로 비교할 선택지가 남을 때만 다음 목록에서 지금 고민에 맞는 사용자 요청을 그대로 골라라. 맞는 것이 없으면 []로 둔다. 사용자의 사정을 되묻지 마라. ${JSON.stringify(SAJU_FOLLOWUPS)}`,
   },
 
   [FortuneCategory.DREAM]: {
@@ -177,8 +180,7 @@ export const DOCUMENT_CATEGORY_OVERRIDES: Record<
   CategoryPromptOverrides
 > = {
   [FortuneCategory.SAJU]: {
-    instruction: `
-- 기질, 현재 흐름, 앞으로의 시기를 구분해 정리하라.`,
+    instruction: SAJU_EVIDENCE,
   },
 
   [FortuneCategory.DREAM]: {

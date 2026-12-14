@@ -1,6 +1,7 @@
 /**
  * 문서형 운세 UseCase
  */
+import { validateDailyDocument } from '../utils/dailyDocumentValidation';
 import { DocumentResult } from '../entities/DocumentResult';
 import { IDocumentResultRepository } from '../repositories/IDocumentResultRepository';
 import { FortuneGPTService } from '../services/FortuneGPTService';
@@ -69,7 +70,7 @@ export class DocumentFortuneUseCase {
       const geminiApiKey = process.env.GEMINI_API_KEY;
       const openaiApiKey = process.env.OPENAI_API_KEY;
       
-      if (geminiApiKey && openaiApiKey) {
+      if (category !== FortuneCategory.DAILY && geminiApiKey && openaiApiKey) {
         console.log('[문서 생성] OpenAI로 자동 전환 시도');
         try {
           // OpenAI 서비스 직접 생성
@@ -96,6 +97,10 @@ export class DocumentFortuneUseCase {
         // OpenAI API 키가 없으면 원래 에러를 그대로 throw
         throw this.wrapGenerationError(lastError);
       }
+    }
+
+    if (category === FortuneCategory.DAILY) {
+      documentResponse = validateDailyDocument(documentResponse, userData?.dailyTargetDate);
     }
 
     // 문서 저장

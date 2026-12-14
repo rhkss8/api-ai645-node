@@ -50,6 +50,8 @@ export class StartChatFromDocumentUseCase {
       throw new CustomError('만료된 문서입니다.', 400, 'INVALID_REQUEST');
     }
 
+    await this.createSessionUseCase.assertChatAccess(userId);
+
     const documentPayload = this.parseDocumentPayload(document);
 
     const existingSession = forceNewSession
@@ -75,13 +77,18 @@ export class StartChatFromDocumentUseCase {
         formType: FormType.TRADITIONAL,
         mode: SessionMode.CHAT,
         userInput: chatUserInput,
+        forceNewSession,
       }));
 
+    const previousBridge = session.userData?.documentBridge;
+    const sameSaju = document.category === FortuneCategory.SAJU
+      && previousBridge?.sourceDocumentId === document.id && typeof previousBridge.attachedAt === 'string'
+      && Number.isFinite(Date.parse(previousBridge.attachedAt));
     const mergedUserData = {
       ...(session.userData || {}),
       documentBridge: {
         sourceDocumentId: document.id,
-        attachedAt: new Date().toISOString(),
+        attachedAt: sameSaju ? previousBridge.attachedAt : new Date().toISOString(),
         bridgeVersion: bridgeState.version,
         category: document.category,
         title: document.title,

@@ -72,6 +72,8 @@ export class PrismaFortuneSessionRepository implements IFortuneSessionRepository
       userData?: Record<string, any> | null;
     },
   ): Promise<FortuneSession> {
+    // Free daily identity and first birth input are immutable outside the server generation service.
+    if (id.startsWith('daily_')) throw new Error('오늘의 운세 최초 입력은 변경할 수 없습니다.');
     const updated = await this.prisma.fortuneSession.update({
       where: { id },
       data: {

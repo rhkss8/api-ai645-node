@@ -1,3 +1,4 @@
+import { sajuCalendar } from '../utils/sajuCalendar';
 /**
  * 프롬프트 로더
  * 카테고리별 프롬프트 파일을 동적으로 로드
@@ -219,7 +220,9 @@ export function loadPrompt(
     .join('\n');
   const categoryNextStepRules = overrides?.nextStepRules ?? '';
   const categoryToneGuide = [
-    mode === SessionMode.CHAT ? getSharedChatToneGuide() : getSharedDocumentToneGuide(),
+    category === FortuneCategory.SAJU
+      ? '인사나 막연한 위로 없이 결론부터 명확한 존댓말로 답하라. 이름과 결론을 반복하지 말고, 짧은 문단으로 나누어 질문에 필요한 깊이만큼 설명하라.'
+      : mode === SessionMode.CHAT ? getSharedChatToneGuide() : getSharedDocumentToneGuide(),
     overrides?.toneGuide ?? '',
   ]
     .filter(Boolean)
@@ -227,6 +230,35 @@ export function loadPrompt(
   const imageInputGuide = params.hasImageInput
     ? '사용자가 이미지를 함께 보냈다. 텍스트 추측보다 첨부 이미지를 우선 근거로 해석하라.'
     : '첨부 이미지는 없다. 사용자 텍스트와 맥락만으로 해석하라.';
+
+  if (category === FortuneCategory.SAJU) {
+    const data = params.userData ?? {};
+    const bridge = mode === SessionMode.CHAT && data.documentBridge;
+    const profile = bridge ? {} : data;
+    const calendar = sajuCalendar(profile);
+    const hasNatal = calendar.명식 !== null && typeof calendar.명식 === 'object';
+    // 명식이 없을 때 오늘의 간지를 개인 운세의 근거로 오인하지 않도록 분리한다.
+    const evidence = hasNatal
+      ? '개인 명식 있음. 서버 계산 자료(sajuCalendar)에 실제로 있는 항목만 사용하라. 생시 미상은 연주·월주·일주만 해석하고 시주나 보류된 대운은 추정하지 마라. 원국과 현재 시기를 구분하고, 질문과 직접 관련될 때만 설명하라.'
+      : '개인 명식 없음. 개인 성향이나 운세, 길흉, 시기를 새로 해석하거나 추정하지 마라. 리포트나 질문에 있는 표현의 뜻은 출처를 밝혀 설명하되 지금 그 운이 있다고 단정하지 마라. 현실 조건 비교와 계산은 입력된 사실만으로 답하고 운세 해석을 덧붙이지 마라. 개인 풀이를 직접 요청한 경우에만 계산이 어려운 이유를 간단히 밝혀라.';
+    const fields: Record<string, string> = {
+      categoryInstruction: evidence + '\n' + categoryInstruction,
+      categoryNextStepRules, categoryToneGuide, imageInputGuide,
+      userData: JSON.stringify(hasNatal
+        ? { name: profile.name, gender: profile.gender, birthDate: profile.birthDate,
+          birthTime: profile.birthTime, solarLunar: profile.solarLunar ?? profile.birthDateType,
+          sajuCalendar: calendar }
+        : { 현재: calendar.현재, 명식상태: calendar.명식 }),
+      userInput: params.userInput,
+    };
+    const context = mode === SessionMode.CHAT && params.previousContext;
+    const report = bridge && (bridge.excerpt
+      ? '연결된 리포트 (사용자 발언과 구분): ' + JSON.stringify({ title: bridge.title, excerpt: bridge.excerpt })
+      : '원문 확인 불가. 문장 해석을 요청하면 해당 구절을 확인하라.');
+    // 자료 안의 템플릿 기호나 달러 문자가 재치환되지 않도록 한 번만 치환한다.
+    return [template.replace(/\{(\w+)\}/g, (token, key) => fields[key] ?? token),
+      report, context && '이전 대화 (Q 사용자, A 상담 답변):\n' + context].filter(Boolean).join('\n\n');
+  }
 
   // 변수 치환
   const categoryLabel = CATEGORY_NAMES[category] || category;
@@ -240,7 +272,8 @@ export function loadPrompt(
     .replace(/{categoryNextStepRules}/g, categoryNextStepRules)
     .replace(/{categoryToneGuide}/g, categoryToneGuide)
     .replace(/{imageInputGuide}/g, imageInputGuide)
-    .replace(/{currentYear}/g, currentYear);
+    .replace(/{currentYear}/g, currentYear)
+    .replace(/{dailyTargetDate}/g, params.userData?.dailyTargetDate || '');
 
   // 이전 맥락 추가 (채팅형만)
   if (mode === SessionMode.CHAT && params.previousContext) {

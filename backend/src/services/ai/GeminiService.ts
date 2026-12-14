@@ -6,6 +6,9 @@ import { IAIService, AIGenerateChatParams, AIGenerateDocumentParams } from '../.
 import { ChatResponse, DocumentResponse } from '../../types/fortune';
 import { generateChatFortunePrompt } from '../../prompts/chatFortunePrompt';
 import { generateDocumentFortunePrompt } from '../../prompts/documentFortunePrompt';
+import { SAJU_CHAT_SYSTEM } from '../../prompts/chat/saju.prompt';
+import { SAJU_DOCUMENT_SYSTEM, SAJU_CHAT_INVITATION } from '../../prompts/document/saju.prompt';
+import { RESPONSE_VOICE } from '../../prompts/responseVoice';
 import { normalizeChatResponseCopy, normalizeDocumentResponseCopy } from '../../utils/normalizeFortuneCopy';
 
 export class GeminiService implements IAIService {
@@ -48,7 +51,9 @@ export class GeminiService implements IAIService {
         },
       });
 
-      const systemInstruction = '당신은 전문 운세 상담사입니다. 응답은 반드시 JSON만 출력하며, 허용되는 키는 "message"(한 덩어리 이야기)와 "nextQuestions"(배열) 두 개뿐입니다. summary, points, tips, disclaimer 등 다른 키는 사용하지 마세요. "AI", "인공지능" 표현 금지.';
+      const systemInstruction = params.category === 'SAJU'
+        ? SAJU_CHAT_SYSTEM
+        : `포포춘 운세 상담을 제공합니다. ${RESPONSE_VOICE} 응답은 반드시 JSON만 출력하며, 허용되는 키는 "message"(한 덩어리 이야기)와 "nextQuestions"(배열) 두 개뿐입니다. summary, points, tips, disclaimer 등 다른 키는 사용하지 마세요.`;
       const fullPrompt = `${systemInstruction}\n\n${prompt}\n\n중요: JSON만 반환. 키는 message와 nextQuestions만 사용.`;
 
       const result = params.image
@@ -71,6 +76,9 @@ export class GeminiService implements IAIService {
 
       // finishReason 확인
       const finishReason = result.response.candidates?.[0]?.finishReason;
+      if (params.category === 'SAJU' && finishReason === 'MAX_TOKENS') {
+        throw new Error('사주 답변이 중간에 잘렸습니다.');
+      }
       if (finishReason === 'MAX_TOKENS') {
         console.warn('⚠️ Gemini 응답이 토큰 제한으로 잘렸습니다. maxOutputTokens를 늘려주세요.');
       }
@@ -114,7 +122,7 @@ export class GeminiService implements IAIService {
         if (!Array.isArray(parsed.nextQuestions)) {
           parsed.nextQuestions = [];
         }
-        return normalizeChatResponseCopy(parsed as ChatResponse);
+        return normalizeChatResponseCopy(parsed as ChatResponse, params.category, params.userData);
       }
 
       // V1 수신 시 V2로 변환 (프롬프트는 message+nextQuestions만 요구하나, 모델이 구 형식으로 올 경우 한 덩어리로 합침)
@@ -127,7 +135,7 @@ export class GeminiService implements IAIService {
           .join(' ');
         const oneBlock = extra ? `${parsed.summary}\n\n${extra}` : parsed.summary;
         const nextQuestions = Array.isArray(parsed.nextQuestions) ? parsed.nextQuestions : [];
-        return normalizeChatResponseCopy({ message: oneBlock, nextQuestions } as ChatResponse);
+        return normalizeChatResponseCopy({ message: oneBlock, nextQuestions } as ChatResponse, params.category, params.userData);
       }
 
       throw new Error('Gemini 응답 형식이 올바르지 않습니다. message 또는 summary 필드가 필요합니다.');
@@ -144,6 +152,7 @@ export class GeminiService implements IAIService {
 
   async generateDocumentResponse(params: AIGenerateDocumentParams): Promise<DocumentResponse> {
     try {
+      const requestedAt = new Date();
       const prompt = generateDocumentFortunePrompt({
         category: params.category,
         userInput: params.userInput,
@@ -159,8 +168,10 @@ export class GeminiService implements IAIService {
         },
       });
 
-      const systemInstruction = '당신은 전문 사주 분석가입니다. 상세하고 자세한 운세 리포트를 작성하며, 반드시 JSON 형식으로만 응답해주세요. 최대한 상세하고 풍부한 내용으로 작성해주세요. "AI", "인공지능" 등의 표현을 사용하지 말고, 사주 전문가로서 자연스럽게 작성하세요.';
-      const fullPrompt = `${systemInstruction}\n\n${prompt}\n\n중요: 
+      const systemInstruction = `포포춘 사주 풀이를 제공합니다. ${RESPONSE_VOICE} 상세하고 자세한 운세 리포트를 작성하며, 반드시 JSON 형식으로만 응답해주세요. 최대한 상세하고 풍부한 내용으로 작성해주세요.`;
+      const fullPrompt = params.category === 'SAJU'
+        ? `${SAJU_DOCUMENT_SYSTEM}\n\n${prompt}`
+        : `${systemInstruction}\n\n${prompt}\n\n중요:\x20
 1. 반드시 JSON 형식으로만 응답해주세요. 다른 설명 없이 JSON만 반환해주세요.
 2. 최대한 상세하고 풍부한 내용으로 작성해주세요. 가능한 한 많은 정보를 포함해주세요.
 3. 본문(content)은 최소 1000자 이상, 가능하면 2000자 이상으로 상세하게 작성해주세요.
@@ -176,6 +187,9 @@ export class GeminiService implements IAIService {
 
       // finishReason 확인
       const finishReason = result.response.candidates?.[0]?.finishReason;
+      if (params.category === 'SAJU' && finishReason === 'MAX_TOKENS') {
+        throw new Error('사주 답변이 중간에 잘렸습니다.');
+      }
       if (finishReason === 'MAX_TOKENS') {
         console.warn('⚠️ Gemini 응답이 토큰 제한으로 잘렸습니다. maxOutputTokens를 늘려주세요.');
       }
@@ -259,12 +273,18 @@ export class GeminiService implements IAIService {
       }
 
       // chatPrompt가 없으면 기본값 설정
-      const chatPrompt = parsed.chatPrompt ?? '더 자세한 상담을 원하시나요? 홍시를 사용해 채팅으로 이어보세요!';
+      const chatPrompt = params.category === 'SAJU'
+        ? (typeof parsed.chatPrompt === 'string' && parsed.chatPrompt.trim()) || SAJU_CHAT_INVITATION
+        : parsed.chatPrompt ?? '더 자세한 상담을 원하시나요? 홍시를 사용해 채팅으로 이어보세요!';
 
       // 날짜 설정 (Asia/Seoul 기준)
       const now = new Date();
       const seoulTime = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Seoul' }));
-      const date = seoulTime.toISOString().split('T')[0] as string;
+      const date = params.category === 'SAJU'
+        ? new Date(requestedAt.getTime() + 9 * 3600000).toISOString().slice(0, 10)
+        : params.category === 'DAILY' && params.userData?.dailyTargetDate
+        ? (parsed.date || params.userData.dailyTargetDate)
+        : seoulTime.toISOString().split('T')[0] as string;
 
       const ensured: DocumentResponse = {
         title: parsed.title as string,
@@ -276,7 +296,7 @@ export class GeminiService implements IAIService {
         chatPrompt,
       };
 
-      return normalizeDocumentResponseCopy(ensured);
+      return normalizeDocumentResponseCopy(ensured, params.category);
     } catch (error) {
       console.error('문서형 운세 리포트 생성 중 오류:', error);
       const source = error as {

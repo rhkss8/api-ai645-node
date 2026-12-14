@@ -4,10 +4,12 @@
 import { PrismaClient } from '@prisma/client';
 import { IdGenerator } from '../utils/idGenerator';
 import { FortuneSession } from '../entities/FortuneSession';
+import { PrismaFortuneSessionRepository } from '../repositories/impl/PrismaFortuneSessionRepository';
 import { IFortuneSessionRepository } from '../repositories/IFortuneSessionRepository';
 import { IHongsiCreditRepository } from '../repositories/IHongsiCreditRepository';
 import { FortuneCategory, SessionMode, FortuneProductType } from '../types/fortune';
 import { FortuneProductService } from '../services/FortuneProductService';
+import { DailyFortuneSessionService } from '../services/DailyFortuneSessionService';
 import { PaymentService } from '../services/PaymentService';
 import { DocumentFortuneUseCase } from './DocumentFortuneUseCase';
 import { CustomError } from '../middlewares/errorHandler';
@@ -27,6 +29,8 @@ export interface CreateSessionParams {
   paymentId?: string;        // 우리 DB의 Payment.id
   portOnePaymentId?: string; // PortOne에서 반환한 paymentId (로컬: 콜백에서 전달, 실운영: 웹훅에서 저장)
   useFreeHongsi?: boolean;   // 무료 홍시 사용 여부 (채팅형만)
+  /** Internal document handoff only; does not grant or extend chat access. */
+  forceNewSession?: boolean;
 }
 
 export class CreateFortuneSessionUseCase {
@@ -89,71 +93,43 @@ export class CreateFortuneSessionUseCase {
     console.log(`[세션 생성] 결제 상태 확인 완료: ${paymentId} -> COMPLETED`);
   }
 
-  private async persistSessionLinks(paymentId: string, sessionId: string): Promise<void> {
-    try {
-      const payment = await this.prisma.payment.findUnique({
-        where: { id: paymentId },
-        include: { order: true },
+  /** Reserve one document generation per paid order, including concurrent retries. */
+  private async reserveDocumentSession(paymentId: string, session: FortuneSession): Promise<{
+    session: FortuneSession; created: boolean;
+  }> {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM payments WHERE id = ${paymentId} FOR UPDATE`;
+      const payment = await tx.payment.findUnique({
+        where: { id: paymentId }, include: { order: true },
       });
-
-      if (!payment?.order) return;
-
-      const orderMetadata = (payment.order.metadata as any) || {};
-      orderMetadata.sessionId = sessionId;
-
-      await this.prisma.order.update({
-        where: { id: payment.order.id },
-        data: {
-          metadata: orderMetadata,
-        },
-      });
-      console.log(`[세션 생성] Order metadata에 sessionId 저장: orderId=${payment.order.id}, sessionId=${sessionId}`);
-    } catch (orderError: any) {
-      console.error(`[세션 생성] Order metadata 업데이트 실패: sessionId=${sessionId}`, orderError);
-    }
-  }
-
-  private async ensurePendingPaymentDetail(params: {
-    paymentId: string;
-    sessionId: string;
-    category: FortuneCategory;
-  }): Promise<void> {
-    const { paymentId, sessionId, category } = params;
-
-    const existingPaymentDetail = await this.prisma.paymentDetail.findFirst({
-      where: {
-        paymentId,
-        sessionId,
-      },
-      select: { id: true },
-    });
-
-    if (existingPaymentDetail) {
-      await this.prisma.paymentDetail.update({
-        where: { id: existingPaymentDetail.id },
-        data: {
-          sessionType: 'DOCUMENT',
-          category,
-          result: {
-            generationStatus: 'PENDING',
-            updatedAt: new Date().toISOString(),
-          },
-        },
-      });
-      return;
-    }
-
-    await this.prisma.paymentDetail.create({
-      data: {
-        paymentId,
-        sessionId,
-        sessionType: 'DOCUMENT',
-        category,
-        result: {
-          generationStatus: 'PENDING',
-          updatedAt: new Date().toISOString(),
-        },
-      },
+      const metadata = (payment?.order.metadata as Record<string, unknown>) || {};
+      if (!payment || payment.status !== 'COMPLETED' || payment.order.status !== 'PAID' ||
+          payment.order.userId !== session.userId ||
+          metadata.productType !== FortuneProductType.DOCUMENT_REPORT ||
+          metadata.category !== session.category) {
+        throw new Error('구매한 문서 상품과 요청 정보가 일치하지 않습니다.');
+      }
+      // Reuse the repository mapping, but bind its queries to this transaction.
+      const repository = new PrismaFortuneSessionRepository(tx as PrismaClient);
+      const detail = await tx.paymentDetail.findFirst({ where: { paymentId } });
+      const existingId = detail?.sessionId || metadata.sessionId;
+      if (existingId || detail || metadata.documentId) {
+        const existing = typeof existingId === 'string' ? await repository.findById(existingId) : null;
+        if (!existing || existing.userId !== session.userId || existing.category !== session.category || existing.mode !== SessionMode.DOCUMENT) {
+          throw new Error('이미 사용한 결제입니다. 기존 결과를 확인해주세요.');
+        }
+        // PENDING, COMPLETED and FAILED are all retries of the same purchase.
+        return { session: existing, created: false };
+      }
+      const created = await repository.create(session);
+      await tx.paymentDetail.create({ data: {
+        paymentId, sessionId: created.id, sessionType: 'DOCUMENT', category: session.category,
+        result: { generationStatus: 'PENDING', updatedAt: new Date().toISOString() },
+      } });
+      await tx.order.update({ where: { id: payment.orderId }, data: {
+        metadata: { ...metadata, sessionId: created.id } as any,
+      } });
+      return { session: created, created: true };
     });
   }
 
@@ -223,84 +199,31 @@ export class CreateFortuneSessionUseCase {
   }): Promise<void> {
     const { paymentId, sessionId, userId, category, userInput, userData } = params;
 
+    let generatedDocumentId: string | undefined;
     try {
-      console.log(`[세션 생성] 백그라운드 문서 생성 시작: sessionId=${sessionId}, category=${category}`);
-      const { documentId } = await this.documentUseCase.execute(
-        userId,
-        category,
-        userInput,
-        userData,
-      );
-
-      console.log(`[세션 생성] 백그라운드 문서 생성 완료: sessionId=${sessionId}, documentId=${documentId}`);
-
-      if (!documentId) return;
-
-      const payment = await this.prisma.payment.findUnique({
-        where: { id: paymentId },
-        include: { order: true },
+      const generated = await this.documentUseCase.execute(userId, category, userInput, userData);
+      generatedDocumentId = generated.documentId;
+      if (!generatedDocumentId) throw new Error('운세 리포트 생성에 실패했습니다.');
+      const documentId = generatedDocumentId;
+      await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM payments WHERE id = ${paymentId} FOR UPDATE`;
+        const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: { order: true } });
+        const detail = await tx.paymentDetail.findFirst({ where: { paymentId, sessionId } });
+        if (!payment || !detail) throw new Error('문서 결제 연결을 찾을 수 없습니다.');
+        await tx.order.update({ where: { id: payment.orderId }, data: {
+          metadata: { ...((payment.order.metadata as any) || {}), documentId, sessionId },
+        } });
+        await tx.paymentDetail.update({ where: { id: detail.id }, data: {
+          documentId, result: { generationStatus: 'COMPLETED', updatedAt: new Date().toISOString() },
+        } });
       });
-
-      if (payment?.order) {
-        const orderMetadata = (payment.order.metadata as any) || {};
-        orderMetadata.documentId = documentId;
-        orderMetadata.sessionId = sessionId;
-
-        await this.prisma.order.update({
-          where: { id: payment.order.id },
-          data: {
-            metadata: orderMetadata,
-          },
-        });
-        console.log(`[세션 생성] Order metadata에 documentId 저장: orderId=${payment.order.id}, documentId=${documentId}`);
+    } catch (error) {
+      console.error(`[세션 생성] 문서 생성 또는 연결 실패: sessionId=${sessionId}`, error);
+      // A saved document with a failed link must be reconciled, never generated and charged again.
+      if (!generatedDocumentId) {
+        try { await this.markDocumentGenerationFailure({ paymentId, sessionId, error }); }
+        catch (storageError) { console.error('문서 실패 상태 저장 오류:', storageError); }
       }
-
-      const existingPaymentDetail = await this.prisma.paymentDetail.findFirst({
-        where: {
-          paymentId,
-          sessionId,
-        },
-      });
-
-      if (existingPaymentDetail) {
-        await this.prisma.paymentDetail.update({
-          where: { id: existingPaymentDetail.id },
-          data: {
-            documentId,
-            result: {
-              generationStatus: 'COMPLETED',
-              updatedAt: new Date().toISOString(),
-            },
-          },
-        });
-        console.log(`[세션 생성] PaymentDetail 업데이트: paymentDetailId=${existingPaymentDetail.id}, documentId=${documentId}`);
-        return;
-      }
-
-      const documentForExpiry = await this.prisma.documentResult.findUnique({
-        where: { id: documentId },
-        select: { expiresAt: true },
-      });
-
-      await this.prisma.paymentDetail.create({
-        data: {
-          paymentId,
-          sessionId,
-          documentId,
-          sessionType: 'DOCUMENT',
-          category,
-          expiredAt: documentForExpiry?.expiresAt || new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
-          result: {
-            generationStatus: 'COMPLETED',
-            updatedAt: new Date().toISOString(),
-          },
-        },
-      });
-      console.log(`[세션 생성] PaymentDetail 생성: paymentId=${paymentId}, documentId=${documentId}`);
-    } catch (error: any) {
-      console.error(`[세션 생성] 백그라운드 문서 생성 실패: sessionId=${sessionId}`, error);
-      await this.markDocumentGenerationFailure({ paymentId, sessionId, error });
-      // 결과 조회 fallback이 남아 있으므로 여기서는 로그만 남긴다.
     }
   }
 
@@ -316,6 +239,12 @@ export class CreateFortuneSessionUseCase {
       chatUsableUntil: u?.chatUsableUntil ?? null,
       isAdmin: isAdminRole(u?.role),
     };
+  }
+
+  /** Check account entitlement before attaching a document, without changing saved history. */
+  async assertChatAccess(userId: string): Promise<void> {
+    const entitlement = await this.getUserEntitlement(userId);
+    if (!entitlement.isAdmin) this.assertChatAccessOrThrow(entitlement.chatUsableUntil);
   }
 
   private assertChatAccessOrThrow(chatUsableUntil: Date | null): Date {
@@ -365,7 +294,13 @@ export class CreateFortuneSessionUseCase {
 
   async execute(params: CreateSessionParams): Promise<FortuneSession> {
     const { userId, category, formType, mode, userInput, userData, paymentId, portOnePaymentId, useFreeHongsi } = params;
-    const userEntitlement = await this.getUserEntitlement(userId);
+    if (category === FortuneCategory.DAILY && mode === SessionMode.DOCUMENT) {
+      if (formType !== 'DAILY' || paymentId || portOnePaymentId || useFreeHongsi) {
+        throw new CustomError('무료 오늘의 운세는 DAILY 문서 요청만 가능하며 결제와 함께 사용할 수 없습니다.', 400, 'INVALID_REQUEST');
+      }
+      return new DailyFortuneSessionService(this.prisma, this.documentUseCase).execute(userId, userData);
+    }
+    let userEntitlement = await this.getUserEntitlement(userId);
 
     // 문서형은 무조건 결제 필수
     if (mode === SessionMode.DOCUMENT) {
@@ -397,17 +332,11 @@ export class CreateFortuneSessionUseCase {
       );
 
       session.validate();
-      const createdSession = await this.sessionRepository.create(session);
-
-      // Order의 metadata에 sessionId 저장 (세션과 주문 연결)
-      if (paymentId) {
-        await this.persistSessionLinks(paymentId, createdSession.id);
-        await this.ensurePendingPaymentDetail({
-          paymentId,
-          sessionId: createdSession.id,
-          category,
-        });
-      }
+      const reservation = paymentId
+        ? await this.reserveDocumentSession(paymentId, session)
+        : { session: await this.sessionRepository.create(session), created: true };
+      const createdSession = reservation.session;
+      if (!reservation.created) return createdSession;
 
       // 체감 속도를 위해 문서 생성은 백그라운드에서 수행한다.
       if (paymentId) {
@@ -421,12 +350,11 @@ export class CreateFortuneSessionUseCase {
         });
       } else if (userEntitlement.isAdmin) {
         console.log(`[세션 생성] 관리자 문서 결제 우회: sessionId=${createdSession.id}, userId=${userId}`);
-        await this.documentUseCase.execute(
-          userId,
-          category,
-          userInput,
-          userData,
-        );
+        const generated = await this.documentUseCase.execute(userId, category, userInput, userData);
+        if (!generated.documentId) throw new Error('관리자 문서 생성에 실패했습니다.');
+        await this.prisma.fortuneSession.update({ where: { id: createdSession.id }, data: {
+          userData: { ...(userData || {}), adminDocumentId: generated.documentId },
+        } });
       }
 
       return createdSession;
@@ -434,7 +362,20 @@ export class CreateFortuneSessionUseCase {
 
     // 채팅형: 계정 User.chatUsableUntil 기준 (결제 완료 시 PaymentService에서 이용권 연장)
     if (mode === SessionMode.CHAT) {
-      const existingSession = await this.sessionRepository.findActiveByUserIdAndCategory(
+      if (paymentId) {
+        await this.ensureCompletedPayment({ paymentId, userId, portOnePaymentId });
+        const payment = await this.prisma.payment.findUnique({ where: { id: paymentId }, include: { order: true } });
+        const meta = (payment?.order.metadata as Record<string, unknown>) || {};
+        if (!payment || payment.order.userId !== userId || payment.order.status !== 'PAID' ||
+            meta.productType !== FortuneProductType.CHAT_SESSION || ![1, 7, 30].includes(meta.chatEntitlementDays as number)) {
+          throw new Error('채팅 이용권 결제 정보가 일치하지 않습니다.');
+        }
+        // Confirmation may have extended the account since the first read.
+        userEntitlement = await this.getUserEntitlement(userId);
+        if (!userEntitlement.isAdmin) this.assertChatAccessOrThrow(userEntitlement.chatUsableUntil);
+      }
+      if (!userEntitlement.isAdmin) this.assertChatAccessOrThrow(userEntitlement.chatUsableUntil);
+      const existingSession = params.forceNewSession ? null : await this.sessionRepository.findActiveByUserIdAndCategory(
         userId,
         category,
         SessionMode.CHAT,
@@ -447,22 +388,6 @@ export class CreateFortuneSessionUseCase {
       let sessionToCreate: FortuneSession | null = null;
 
       if (paymentId) {
-        await this.ensureCompletedPayment({ paymentId, userId, portOnePaymentId });
-
-        const latestPayment = await this.prisma.payment.findUnique({
-          where: { id: paymentId },
-          include: { order: true },
-        });
-        if (!latestPayment?.order) {
-          throw new Error('주문 정보를 찾을 수 없습니다.');
-        }
-
-        const meta = (latestPayment.order.metadata as Record<string, unknown>) || {};
-        const rawEnt = meta.chatEntitlementDays as number | undefined;
-        if (rawEnt !== 1 && rawEnt !== 7 && rawEnt !== 30) {
-          throw new Error('채팅 결제 주문에 chatEntitlementDays(1·7·30)가 없습니다.');
-        }
-
         const until = userEntitlement.isAdmin
           ? getAdminPaymentBypassUntil()
           : this.assertChatAccessOrThrow(userEntitlement.chatUsableUntil);

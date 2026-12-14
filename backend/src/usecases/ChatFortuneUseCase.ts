@@ -1,3 +1,4 @@
+import { sajuExcerpt, sajuHistory } from '../utils/sajuConsultation';
 /**
  * 채팅형 운세 UseCase
  */
@@ -38,6 +39,7 @@ export class ChatFortuneUseCase {
       filename?: string;
     },
   ): Promise<{ response: ChatResponse; session: FortuneSession; effectiveRemainingSeconds: number }> {
+    const requestedAt = new Date();
     // 세션 조회
     let session = await this.sessionRepository.findById(sessionId);
     if (!session) {
@@ -145,7 +147,7 @@ export class ChatFortuneUseCase {
         false,
       );
 
-      await this.logRepository.create(log);
+      await this.logRepository.create(log, session.category === FortuneCategory.SAJU ? requestedAt : undefined);
 
       return {
         response: chatResponse,
@@ -159,7 +161,25 @@ export class ChatFortuneUseCase {
 
     // 이전 대화 맥락 조회 (슬림화: 최근 N턴, message/summary만, 길이 상한)
     const previousLogs = await this.logRepository.findBySessionId(sessionId);
-    const previousContext = previousLogs.length > 0
+    const isSaju = session.category === FortuneCategory.SAJU;
+    const bridge = isSaju && session.userData?.documentBridge;
+    let userData = session.userData;
+    if (bridge) {
+      // 세션에 원문을 복사하지 않고 매번 소유권과 만료를 확인한다.
+      const document = typeof bridge.sourceDocumentId === 'string'
+        ? await this.prisma.documentResult.findFirst({
+            where: { id: bridge.sourceDocumentId, userId, category: FortuneCategory.SAJU, expiresAt: { gt: now } },
+            select: { content: true, title: true },
+          })
+        : null;
+      userData = { documentBridge: {
+        title: document?.title,
+        excerpt: document && sajuExcerpt(document.content, userInput),
+      } };
+    }
+    const previousContext = isSaju
+      ? sajuHistory(previousLogs, bridge ? bridge.attachedAt ?? '' : undefined)
+      : previousLogs.length > 0
       ? buildPreviousContextForAI(previousLogs, {
           maxTurns: 5,
           maxChars: 2000,
@@ -167,7 +187,7 @@ export class ChatFortuneUseCase {
         })
       : undefined;
     const seedContext =
-      session.userInput && session.userInput.trim() && session.userInput.trim() !== userInput.trim()
+      !bridge && session.userInput && session.userInput.trim() && session.userInput.trim() !== userInput.trim()
         ? [
             '이 세션은 아래 초기 요청으로 시작되었다. 현재 질문이 후속 질문이라면 이 초기 요청의 핵심 맥락을 잊지 말고 함께 반영하라.',
             `초기 요청: ${session.userInput.trim()}`,
@@ -197,7 +217,7 @@ export class ChatFortuneUseCase {
         session.category,
         userInput,
         effectivePreviousContext,
-        session.userData as Record<string, any> | undefined,
+        userData,
         image,
       );
     } catch (error: any) {
@@ -206,7 +226,7 @@ export class ChatFortuneUseCase {
       // AI 할당량 초과
       if (error?.status === 429 || error?.message?.includes('quota') || error?.message?.includes('할당량')) {
         throw new CustomError(
-          'AI 서비스 할당량이 초과되었습니다. 잠시 후 다시 시도해주세요.',
+          '현재 상담 요청이 많습니다. 잠시 후 다시 시도해주세요.',
           429,
           'AI_QUOTA_EXCEEDED' as FortuneErrorCode,
           {
@@ -227,6 +247,15 @@ export class ChatFortuneUseCase {
       );
     }
 
+    if (isSaju) {
+      // 생성 중 다른 리포트로 전환했다면 뒤늦은 답변을 새 대화에 섞지 않는다.
+      const latest = await this.sessionRepository.findById(sessionId);
+      const current = latest?.userData?.documentBridge;
+      if (!latest || latest.userId !== userId || current?.sourceDocumentId !== bridge?.sourceDocumentId
+        || current?.attachedAt !== bridge?.attachedAt) {
+        throw new CustomError('상담 문서가 바뀌었습니다. 현재 문서를 확인해 주세요.', 409, 'INVALID_REQUEST');
+      }
+    }
     const endTime = Date.now();
     const elapsedTime = Math.ceil((endTime - startTime) / 1000);
 
@@ -262,7 +291,7 @@ export class ChatFortuneUseCase {
       false,
     );
 
-    await this.logRepository.create(log);
+    await this.logRepository.create(log, session.category === FortuneCategory.SAJU ? requestedAt : undefined);
 
     return {
       response: chatResponse,

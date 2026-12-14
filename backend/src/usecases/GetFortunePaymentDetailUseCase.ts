@@ -1,3 +1,5 @@
+import { classifyPaymentHistory } from '../utils/paymentHistoryClassification';
+import { canRecheckPayment, canStartPaidDocument } from '../utils/paymentRecovery';
 /**
  * 운세 결제 내역 상세 조회 UseCase
  * 특정 결제 내역의 상세 정보를 조회합니다.
@@ -31,6 +33,7 @@ export class GetFortunePaymentDetailUseCase {
     const metadata = order.metadata as any;
     const sessionId = metadata?.sessionId;
     let paymentDetail: {
+      result?: unknown;
       documentId?: string | null;
       session?: {
         id: string;
@@ -68,6 +71,7 @@ export class GetFortunePaymentDetailUseCase {
     if (order.payment) {
       paymentDetail = await this.prisma.paymentDetail.findFirst({
         where: { paymentId: order.payment.id },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         include: {
           session: {
             select: {
@@ -131,11 +135,15 @@ export class GetFortunePaymentDetailUseCase {
           // 결제와 세션은 연결돼 있지만 linked document가 없을 때만 재생성 허용
           canRegenerate =
             order.status === 'PAID' &&
-            order.payment?.status === 'COMPLETED';
+            order.payment?.status === 'COMPLETED' &&
+                !!paymentDetail &&
+                !paymentDetail.documentId && !metadata?.documentId &&
+                !['PENDING', 'COMPLETED'].includes((paymentDetail.result as any)?.generationStatus);
         }
       }
     }
 
+    const classification = classifyPaymentHistory(metadata, session);
     const displayStatus = getDisplayPaymentStatus({
       orderStatus: order.status,
       paymentStatus: order.payment?.status,
@@ -149,6 +157,8 @@ export class GetFortunePaymentDetailUseCase {
       status: displayStatus,
       payment: order.payment
         ? {
+            id: order.payment.id,
+            canRecheck: canRecheckPayment({ ...order.payment, order }),
             status: order.payment.status,
             payMethod: order.payment.payMethod, // 원본 값 (card, kakao, toss 등)
             payMethodDisplay: getPayMethodDisplay(order.payment.payMethod), // 한글 표시명
@@ -158,9 +168,9 @@ export class GetFortunePaymentDetailUseCase {
         : undefined,
       metadata: {
         sessionId: session?.id || metadata?.sessionId,
-        category: session?.category || metadata?.category,
+        category: classification.category,
         formType: session?.formType || metadata?.formType,
-        mode: session?.mode || metadata?.mode,
+        mode: classification.mode,
         productId: metadata?.productId,
         productType: metadata?.productType,
         duration: metadata?.duration,
@@ -182,6 +192,7 @@ export class GetFortunePaymentDetailUseCase {
         documentId,
         resultToken,
         canRegenerate,
+        canStartDocument: canStartPaidDocument({ order, payment: order.payment, session, paymentDetail, hasDocument }),
       },
       createdAt: order.createdAt,
     };

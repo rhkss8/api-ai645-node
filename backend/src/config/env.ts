@@ -33,6 +33,13 @@ export const validateEnvironment = (): EnvironmentConfig => {
     ? '*' 
     : corsOrigin.split(',').map(origin => origin.trim());
 
+  // The local preview runs on 3010; never widen deployed or implicit environments.
+  if (process.env.NODE_ENV === 'development' && Array.isArray(parsedCorsOrigin)) {
+    for (const origin of ['http://localhost:3010', 'http://127.0.0.1:3010']) {
+      if (!parsedCorsOrigin.includes(origin)) parsedCorsOrigin.push(origin);
+    }
+  }
+
   return {
     NODE_ENV: process.env.NODE_ENV || 'development',
     PORT: parseInt(process.env.PORT || '4000', 10),
@@ -48,4 +55,4 @@ export const validateEnvironment = (): EnvironmentConfig => {
 
 export const env = validateEnvironment();
 
-export default env; 
+export default env;

@@ -1,3 +1,4 @@
+import { canRecheckPayment } from '../utils/paymentRecovery';
 /**
  * 포포춘 운세 컨트롤러
  */
@@ -21,7 +22,9 @@ import { RegenerateDocumentUseCase } from '../usecases/RegenerateDocumentUseCase
 import { StartChatFromDocumentUseCase } from '../usecases/StartChatFromDocumentUseCase';
 import { FortuneProductService } from '../services/FortuneProductService';
 import { ResultTokenService } from '../services/ResultTokenService';
+import { readDailyGrant, assertDailyGenerationAvailable } from '../services/DailyFortuneSessionService';
 import { PaymentService } from '../services/PaymentService';
+import { sajuQuickQuestions } from '../utils/sajuResponse';
 import { FortuneGPTService } from '../services/FortuneGPTService';
 import { INITIAL_CHAT_GUIDES, CATEGORY_NAMES } from '../data/fortuneProducts';
 import { HongsiUnit, FortuneProductType } from '../types/fortune';
@@ -553,26 +556,9 @@ export class FortuneController {
         throw new Error('로그인이 필요합니다.');
       }
 
-      const { category, userInput } = req.body;
-
-      if (!category || !userInput) {
-        throw new Error('카테고리와 사용자 입력은 필수입니다.');
-      }
-
-      const { documentResponse: document } = await this.documentUseCase.execute(
-        user.sub,
-        category as FortuneCategory,
-        userInput,
-      );
-
-      const response: ApiResponse = {
-        success: true,
-        data: document,
-        message: '문서가 생성되었습니다.',
-        timestamp: new Date().toISOString(),
-      };
-
-      res.status(201).json(response);
+      // Paid documents must reserve a purchase through the session endpoint.
+      // This legacy endpoint has no payment/session identity and cannot grant paid content.
+      throw new CustomError('결제 후 문서 세션을 생성해주세요.', 403, 'INVALID_REQUEST');
     },
   );
 
@@ -922,7 +908,7 @@ export class FortuneController {
         return;
       }
 
-      if (payment.status === 'PENDING') {
+      if (canRecheckPayment(payment)) {
         await this.paymentService.verifyAndUpdatePaymentStatus(paymentId, portOnePaymentId);
       }
 
@@ -1224,7 +1210,7 @@ export class FortuneController {
                 res.status(429).json({
                   success: false,
                   error: 'AI_QUOTA_EXCEEDED',
-                  message: 'AI 서비스 할당량이 초과되었습니다. 잠시 후 다시 시도해주세요.',
+                  message: '현재 상담 요청이 많습니다. 잠시 후 다시 시도해주세요.',
                   timestamp: new Date().toISOString(),
                 });
                 return;
@@ -1234,7 +1220,7 @@ export class FortuneController {
                 res.status(503).json({
                   success: false,
                   error: 'AI_SERVICE_UNAVAILABLE',
-                  message: 'AI 모델이 혼잡합니다. 잠시 후 다시 시도해주세요.',
+                  message: '현재 상담 요청이 많습니다. 잠시 후 다시 시도해주세요.',
                   timestamp: new Date().toISOString(),
                 });
                 return;
@@ -1252,282 +1238,56 @@ export class FortuneController {
           }
         }
 
-        const documentPendingWindowMs = 45 * 1000;
-        const isRecentDocumentSession =
-          sessionRecord.mode === 'DOCUMENT' &&
-          Date.now() - sessionRecord.createdAt.getTime() < documentPendingWindowMs;
-
-        // 문서형 세션인 경우: 문서 결과 조회 또는 생성
+        // Documents are read by explicit server-owned links; GET never starts AI generation.
         let document: any = null;
         let documentPending = false;
-        let documentGenerationState:
-          | 'PENDING'
-          | 'COMPLETED'
-          | 'FAILED'
-          | 'UNAVAILABLE' = 'UNAVAILABLE';
+        let documentGenerationState: 'PENDING' | 'COMPLETED' | 'FAILED' | 'UNAVAILABLE' = 'UNAVAILABLE';
+        const dailyGrant = readDailyGrant(sessionRecord);
         if (sessionRecord.mode === 'DOCUMENT') {
           try {
-            // 1. PaymentDetail을 통해 documentId 찾기 (우선순위)
-            const paymentDetail = await prisma.paymentDetail.findFirst({
-              where: { sessionId: payload.sessionId },
-              select: { documentId: true, result: true, paymentId: true },
-            });
-
-            const paymentDetailResult =
-              paymentDetail?.result && typeof paymentDetail.result === 'object'
-                ? (paymentDetail.result as {
-                    generationStatus?: 'PENDING' | 'COMPLETED' | 'FAILED';
-                    errorCode?: string;
-                    errorMessage?: string;
-                  })
-                : null;
-
-            if (paymentDetailResult?.generationStatus) {
-              documentGenerationState = paymentDetailResult.generationStatus;
-            }
-
-            if (paymentDetail?.documentId) {
-              // PaymentDetail에 documentId가 있으면 해당 문서 조회
-              document = await prisma.documentResult.findUnique({
-                where: { id: paymentDetail.documentId },
-              });
-            }
-
-            // 2. Order의 metadata에서 documentId 찾기 (세션 ID로 Order 찾기)
-            if (!document) {
-              // PaymentDetail을 먼저 조회하여 paymentId 찾기
-              const paymentDetail = await prisma.paymentDetail.findFirst({
-                where: {
-                  sessionId: payload.sessionId,
-                },
-                select: {
-                  paymentId: true,
-                  documentId: true,
-                },
-              });
-              
-              // PaymentDetail에서 documentId가 있으면 바로 사용
-              if (paymentDetail?.documentId) {
-                document = await prisma.documentResult.findUnique({
-                  where: { id: paymentDetail.documentId },
-                });
+            let documentId: string | undefined;
+            if (dailyGrant) {
+              assertDailyGenerationAvailable(dailyGrant);
+              documentId = dailyGrant.documentId;
+              documentGenerationState = dailyGrant.status;
+              documentPending = dailyGrant.status === 'PENDING';
+            } else if (hasAdminPaymentBypass && typeof sessionUserData?.adminDocumentId === 'string') {
+              documentId = sessionUserData.adminDocumentId;
+            } else {
+              const detail = await prisma.paymentDetail.findFirst({ where: { sessionId: sessionRecord.id } });
+              const result = (detail?.result as Record<string, any>) || {};
+              if (result.generationStatus === 'FAILED') {
+                const code = result.errorCode === 'insufficient_quota' ? 'AI_QUOTA_EXCEEDED' : result.errorCode || 'AI_GENERATION_FAILED';
+                throw new CustomError('운세 리포트 생성에 실패했습니다. 구매내역에서 다시 시도해주세요.', code === 'AI_QUOTA_EXCEEDED' ? 429 : 500, code);
               }
-              
-              // PaymentDetail에서 paymentId로 Order 찾기
-              let order = null;
-              if (paymentDetail?.paymentId && !document) {
-                order = await prisma.order.findFirst({
-                  where: {
-                    userId: payload.userId,
-                    payment: {
-                      id: paymentDetail.paymentId,
-                    },
-                  },
-                  include: {
-                    payment: true,
-                  },
-                });
+              documentId = detail?.documentId || undefined;
+              if (!documentId) {
+                // Legacy metadata is usable only with an exact session link, never a time-window guess.
+                const order = detail
+                  ? await prisma.order.findFirst({ where: { userId: payload.userId, payment: { id: detail.paymentId } } })
+                  : await prisma.order.findFirst({ where: { userId: payload.userId, metadata: { path: ['sessionId'], equals: sessionRecord.id } } });
+                const metadata = (order?.metadata as Record<string, any>) || {};
+                if (metadata.sessionId === sessionRecord.id && typeof metadata.documentId === 'string') documentId = metadata.documentId;
               }
-              
-              // Order를 찾지 못하면 metadata에서 직접 찾기
-              if (!order) {
-                const orderByMetadata = await prisma.order.findFirst({
-                  where: {
-                    userId: payload.userId,
-                  },
-                  orderBy: { createdAt: 'desc' },
-                  take: 10, // 최근 10개 주문 중에서 찾기
-                });
-                
-                // 최근 주문들의 metadata를 확인하여 sessionId가 일치하는 것 찾기
-                const orders = await prisma.order.findMany({
-                  where: {
-                    userId: payload.userId,
-                    createdAt: {
-                      gte: new Date(sessionRecord.createdAt.getTime() - 60000), // 세션 생성 1분 이내 주문
-                    },
-                  },
-                  orderBy: { createdAt: 'desc' },
-                  take: 5,
-                });
-                
-                for (const ord of orders) {
-                  const meta = ord.metadata as any;
-                  if (meta?.sessionId === payload.sessionId && meta?.documentId) {
-                    document = await prisma.documentResult.findUnique({
-                      where: { id: meta.documentId },
-                    });
-                    if (document) break;
-                  }
-                }
-              } else if (order.metadata) {
-                const metadata = order.metadata as any;
-                if (metadata.documentId) {
-                  document = await prisma.documentResult.findUnique({
-                    where: { id: metadata.documentId },
-                  });
-                }
+              if (!documentId && result.generationStatus === 'PENDING') {
+                documentPending = true;
+                documentGenerationState = 'PENDING';
               }
             }
-            
-            // 3. 최근 문서 세션은 백그라운드 생성 중일 수 있으므로, 추정 매칭보다 pending 상태를 우선한다.
-            if (!document && !isRecentDocumentSession) {
-              // PaymentDetail에 documentId가 없고 Order metadata에도 없으면 세션 생성 시점에 생성된 문서 찾기
-              // 세션 생성 시점에 생성된 문서는 같은 userId, category, createdAt이 비슷한 것으로 찾기
-              document = await prisma.documentResult.findFirst({
-                where: { 
-                  userId: payload.userId, 
-                  category: payload.category,
-                  createdAt: {
-                    gte: new Date(sessionRecord.createdAt.getTime() - 10000), // 세션 생성 10초 이내
-                    lte: new Date(sessionRecord.createdAt.getTime() + 30000), // 세션 생성 30초 이후까지 허용 (GPT 생성 시간 고려)
-                  },
-                },
-                orderBy: { createdAt: 'desc' },
-              });
-            }
-
-            if (!document && sessionRecord.mode === 'CHAT' && sessionDocumentBridge?.sourceDocumentId) {
-              document = await prisma.documentResult.findUnique({
-                where: { id: sessionDocumentBridge.sourceDocumentId },
-              });
-            }
-
-            if (!document && isRecentDocumentSession) {
-              if (paymentDetailResult?.generationStatus === 'FAILED') {
-                const statusCode =
-                  paymentDetailResult.errorCode === 'AI_QUOTA_EXCEEDED' ||
-                  paymentDetailResult.errorCode === 'insufficient_quota'
-                    ? 429
-                    : 500;
-
-                res.status(statusCode).json({
-                  success: false,
-                  error:
-                    paymentDetailResult.errorCode === 'insufficient_quota'
-                      ? 'AI_QUOTA_EXCEEDED'
-                      : paymentDetailResult.errorCode || 'AI_GENERATION_FAILED',
-                  message:
-                    paymentDetailResult.errorMessage ||
-                    '운세 리포트 생성에 실패했습니다.',
-                  timestamp: new Date().toISOString(),
-                });
-                return;
+            if (documentId) {
+              document = await prisma.documentResult.findUnique({ where: { id: documentId } });
+              if (!document || document.userId !== sessionRecord.userId || document.category !== sessionRecord.category) {
+                throw new CustomError('저장된 결과를 확인할 수 없습니다. 고객지원에 문의해주세요.', 503, dailyGrant ? 'DAILY_GENERATION_STALLED' : 'AI_GENERATION_FAILED');
               }
-
-              documentPending = true;
-              documentGenerationState = 'PENDING';
-              console.log('[결과 조회] 최근 문서 세션은 pending으로 유지:', {
-                sessionId: payload.sessionId,
-                sessionAgeMs: Date.now() - sessionRecord.createdAt.getTime(),
-              });
-            }
-
-            // 4. 문서가 없으면 GPT로 생성 (오래된 세션의 legacy 복구 전용 fallback)
-            if (!document && !isRecentDocumentSession && sessionRecord.userInput) {
-              console.log('[결과 조회] 문서가 없어 GPT로 생성 시작:', { sessionId: payload.sessionId });
-              try {
-                const { documentResponse, documentId } = await this.documentUseCase.execute(
-                  payload.userId,
-                  payload.category,
-                  sessionRecord.userInput || '',
-                  sessionRecord.userData as Record<string, any> | undefined,
-                );
-
-                // 생성된 문서는 DB에 저장되므로, documentId로 조회
-                if (documentId) {
-                  document = await prisma.documentResult.findUnique({
-                    where: { id: documentId },
-                  });
-                  documentGenerationState = 'COMPLETED';
-
-                  // fallback 생성이더라도 이후에는 PaymentDetail.documentId를 우선 source of truth로 삼는다.
-                  const paymentDetailForLink = await prisma.paymentDetail.findFirst({
-                    where: { sessionId: payload.sessionId },
-                    select: {
-                      id: true,
-                      documentId: true,
-                      paymentId: true,
-                    },
-                  });
-
-                  if (paymentDetailForLink && paymentDetailForLink.documentId !== documentId) {
-                    await prisma.paymentDetail.update({
-                      where: { id: paymentDetailForLink.id },
-                      data: {
-                        documentId,
-                        result: {
-                          generationStatus: 'COMPLETED',
-                          updatedAt: new Date().toISOString(),
-                        },
-                      },
-                    });
-                  }
-
-                  if (paymentDetailForLink?.paymentId) {
-                    const payment = await prisma.payment.findUnique({
-                      where: { id: paymentDetailForLink.paymentId },
-                      select: { orderId: true },
-                    });
-
-                    if (payment?.orderId) {
-                      const order = await prisma.order.findUnique({
-                        where: { id: payment.orderId },
-                        select: { metadata: true },
-                      });
-
-                      const orderMetadata = (order?.metadata as any) || {};
-                      if (
-                        orderMetadata.documentId !== documentId ||
-                        orderMetadata.sessionId !== payload.sessionId
-                      ) {
-                        await prisma.order.update({
-                          where: { id: payment.orderId },
-                          data: {
-                            metadata: {
-                              ...orderMetadata,
-                              documentId,
-                              sessionId: payload.sessionId,
-                            },
-                          },
-                        });
-                      }
-                    }
-                  }
-                }
-              } catch (error: any) {
-                console.error('[결과 조회] GPT 문서 생성 실패:', error);
-                // 문서 생성 실패 시 에러 응답 반환
-                const errorMessage = error?.message || '운세 리포트 생성에 실패했습니다.';
-                const errorCode = error?.status === 429 ? 'AI_QUOTA_EXCEEDED' : 'AI_GENERATION_FAILED';
-                
-                res.status(500).json({
-                  success: false,
-                  error: errorCode,
-                  message: errorMessage,
-                  timestamp: new Date().toISOString(),
-                });
-                return;
+              documentGenerationState = 'COMPLETED';
+              documentPending = false;
+              if (typeof document.content === 'string') {
+                try { document = { ...document, ...JSON.parse(document.content) }; } catch { /* Keep legacy plain text. */ }
               }
             }
-
-            if (document && typeof document.content === 'string') {
-              // 저장된 문서가 있으면 파싱
-              try {
-                const parsedContent = JSON.parse(document.content);
-                document = {
-                  ...document,
-                  ...parsedContent,
-                };
-              } catch (parseError) {
-                console.error('[결과 조회] 문서 content 파싱 실패:', parseError);
-                // 파싱 실패 시 원본 유지
-              }
-            }
-          } catch (dbError: any) {
-            console.error('[결과 조회] 문서 조회 중 DB 에러:', dbError);
-            // DB 에러가 발생해도 document를 null로 유지하고 계속 진행
-            document = null;
+          } catch (error: any) {
+            res.status(error.statusCode || 503).json({ success: false, error: error.code || 'AI_GENERATION_FAILED', message: error.message || '결과 조회에 실패했습니다.', timestamp: new Date().toISOString() });
+            return;
           }
         }
 
@@ -1569,14 +1329,16 @@ export class FortuneController {
                 hasAdminPaymentBypass ||
                 !!sessionRecord.chatEntitlementExpiresAt ||
                 !!sessionRecord.remainingTime ||
-                sessionRecord.mode === 'DOCUMENT',
+                (sessionRecord.mode === 'DOCUMENT' && !dailyGrant),
             },
             document,
             pending: documentPending,
             documentStatus: documentGenerationState,
             lastChats: (() => {
               // 기존 채팅 매핑
-              const mappedChats = chats.map((chat: any) => {
+              // DB는 최근 5개를 역순으로 읽는다. 사주 상담은 마지막 원소가 최신 답변이어야 한다.
+              const ordered = sessionRecord.category === FortuneCategory.SAJU ? [...chats].reverse() : chats;
+              const mappedChats = ordered.map((chat: any) => {
                 // aiOutput 파싱 (안전하게 처리)
                 let parsedAiOutput: any = null;
                 if (chat.aiOutput) {
@@ -1600,6 +1362,9 @@ export class FortuneController {
                     // aiOutput가 객체이고 summary/message가 있는 경우: nextQuestions를 추가로 붙임(저장된 데이터는 변경하지 않음)
                     if (parsedAiOutput && typeof parsedAiOutput === 'object') {
                       const existing = (parsedAiOutput as any).nextQuestions;
+                      if (sessionRecord.category === FortuneCategory.SAJU) {
+                        return { ...parsedAiOutput, nextQuestions: sajuQuickQuestions(existing) };
+                      }
                       if (Array.isArray(existing) && existing.length > 0) {
                         return parsedAiOutput;
                       }

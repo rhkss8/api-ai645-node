@@ -43,6 +43,8 @@ export async function applyUserChatExtensionFromOrderTx(
   if (days == null) return;
 
   const addMs = extensionMsFromEntitlementDays(days);
+  // Different paid orders for one user must stack rather than overwrite time.
+  await tx.$queryRaw`SELECT id FROM users WHERE id = ${order.userId} FOR UPDATE`;
   const user = await tx.user.findUnique({ where: { id: order.userId } });
   if (!user) return;
 

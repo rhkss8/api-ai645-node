@@ -1,3 +1,4 @@
+import { canRecheckPayment } from '../utils/paymentRecovery';
 import { PrismaClient, PaymentStatus, SubscriptionType, OrderStatus } from '@prisma/client';
 import { IdGenerator } from '../utils/idGenerator';
 import { PortOneService, PortOneV2PaymentResponse } from './PortOneService';
@@ -180,7 +181,7 @@ export class PaymentService {
 
       if (payment.status !== PaymentStatus.PENDING) {
         return {
-          success: true, // 이미 완료된 경우 성공으로 처리
+          success: payment.status === PaymentStatus.COMPLETED, // 실패·취소는 성공으로 취급하지 않음
           paymentId: payment.id,
           orderId: payment.orderId,
         };
@@ -196,6 +197,12 @@ export class PaymentService {
 
       // 트랜잭션으로 Payment와 Order 상태 업데이트
       await prisma.$transaction(async (tx: any) => {
+        await tx.$queryRaw`SELECT id FROM payments WHERE id = ${paymentId} FOR UPDATE`;
+        const current = await tx.payment.findUnique({ where: { id: paymentId } });
+        if (!current || current.amount !== 0 || current.order.amount !== 0) throw new Error('무료 결제가 아닙니다.');
+        if (current.status === PaymentStatus.COMPLETED) return;
+        if (current.status !== PaymentStatus.PENDING) throw new Error('처리할 수 없는 결제 상태입니다.');
+
         // Payment 상태 업데이트
         await tx.payment.update({
           where: { id: paymentId },
@@ -374,100 +381,14 @@ export class PaymentService {
     easyPayProvider?: string; // 간편결제 제공자
   }): Promise<{ success: boolean }>{
     try {
-      const order = await prisma.order.findUnique({ 
-        where: { id: params.orderId },
-        include: { payment: true },
+      const order = await prisma.order.findUnique({
+        where: { id: params.orderId }, include: { payment: true },
       });
-      if (!order) return { success: false };
-
-      // Order에 연결된 Payment 찾기
-      const payment = order.payment;
-      if (!payment) return { success: false };
-      const priorPaymentStatus = payment.status;
-
-      // 금액 검증 (다르면 실패 처리 가능)
-      if (order.amount !== params.amount) {
-        // 금액 불일치시 실패 처리
-        await prisma.payment.update({
-          where: { id: payment.id },
-          data: { 
-            status: PaymentStatus.FAILED,
-            impUid: params.paymentId, // PortOne paymentId 저장
-          },
-        });
-        return { success: false };
-      }
-
-      // 트랜잭션으로 Payment와 Order 상태를 함께 업데이트 (원자성 보장)
-      await prisma.$transaction(async (tx) => {
-        // 결제 방법 결정 (웹훅에서 받은 정보 우선)
-        let finalPayMethod = payment.payMethod; // 기존 값 유지
-        console.log(`[웹훅] 결제 방법 결정 시작: 기존=${payment.payMethod}, payMethod=${params.payMethod}, easyPayProvider=${params.easyPayProvider}`);
-        
-        if (params.payMethod) {
-          finalPayMethod = params.payMethod;
-          console.log(`[웹훅] payMethod 사용: ${finalPayMethod}`);
-        } else if (params.easyPayProvider) {
-          // easyPayProvider를 payMethod로 변환
-          const providerMap: Record<string, string> = {
-            'kakaopay': 'kakao',
-            'tosspay': 'toss',
-            'naverpay': 'naver',
-          };
-          finalPayMethod = providerMap[params.easyPayProvider.toLowerCase()] || params.easyPayProvider.toLowerCase();
-          console.log(`[웹훅] easyPayProvider 변환: ${params.easyPayProvider} -> ${finalPayMethod}`);
-        } else {
-          console.log(`[웹훅] 결제 방법 정보 없음, 기존 값 유지: ${finalPayMethod}`);
-        }
-
-        // easyPayProvider 결정 (웹훅에서 받은 정보 우선)
-        let finalEasyPayProvider = payment.easyPayProvider; // 기존 값 유지
-        if (params.easyPayProvider) {
-          finalEasyPayProvider = params.easyPayProvider;
-          console.log(`[웹훅] easyPayProvider 사용: ${finalEasyPayProvider}`);
-        } else if (params.payMethod && ['kakao', 'toss', 'naver'].includes(params.payMethod.toLowerCase())) {
-          // payMethod가 간편결제인 경우 easyPayProvider 역변환
-          const reverseMap: Record<string, string> = {
-            'kakao': 'kakaopay',
-            'toss': 'tosspay',
-            'naver': 'naverpay',
-          };
-          finalEasyPayProvider = reverseMap[params.payMethod.toLowerCase()] || null;
-          console.log(`[웹훅] payMethod에서 easyPayProvider 역변환: ${params.payMethod} -> ${finalEasyPayProvider}`);
-        }
-
-        // 결제 상태 업데이트 (PortOne paymentId를 impUid에 저장)
-        console.log(`[웹훅] Payment 업데이트: paymentId=${payment.id}, finalPayMethod=${finalPayMethod}, finalEasyPayProvider=${finalEasyPayProvider}`);
-        await tx.payment.update({
-          where: { id: payment.id },
-          data: {
-            impUid: params.paymentId, // PortOne의 실제 paymentId 저장
-            payMethod: finalPayMethod, // 실제 결제 방법 업데이트
-            easyPayProvider: finalEasyPayProvider, // 간편결제 제공자 업데이트
-            status: params.status === 'PAID' ? PaymentStatus.COMPLETED : params.status === 'FAILED' ? PaymentStatus.FAILED : PaymentStatus.PENDING,
-            paidAt: params.status === 'PAID' ? new Date() : null,
-            updatedAt: new Date(),
-          },
-        });
-        console.log(`[웹훅] Payment 업데이트 완료: payMethod=${finalPayMethod}, easyPayProvider=${finalEasyPayProvider}`);
-
-        // 주문 상태도 동기화
-        await tx.order.update({
-          where: { id: params.orderId },
-          data: {
-            status: params.status === 'PAID' ? OrderStatus.PAID : params.status === 'FAILED' ? OrderStatus.CANCELLED : OrderStatus.PENDING,
-            updatedAt: new Date(),
-          },
-        });
-
-        if (params.status === 'PAID' && priorPaymentStatus !== PaymentStatus.COMPLETED) {
-          await applyUserChatExtensionFromOrderTx(tx, params.orderId);
-        }
-      });
-
-      return { success: params.status === 'PAID' };
-    } catch (e) {
-      console.error('웹훅 결제 확정 처리 오류:', e);
+      if (!order?.payment || params.amount !== order.amount) return { success: false };
+      // Webhook payload is a notification, never payment evidence.
+      return await this.verifyAndUpdatePaymentStatus(order.payment.id, params.paymentId);
+    } catch (error) {
+      console.error('웹훅 결제 확정 처리 오류:', error);
       return { success: false };
     }
   }
@@ -496,182 +417,78 @@ export class PaymentService {
   }
 
   /**
-   * PortOne paymentId를 저장 (프론트엔드 콜백에서 호출)
-   * @param paymentId - 우리 DB의 Payment.id
-   * @param portOnePaymentId - PortOne에서 반환한 paymentId
-   */
-  async savePortOnePaymentId(paymentId: string, portOnePaymentId: string): Promise<{ success: boolean }> {
-    try {
-      await prisma.payment.update({
-        where: { id: paymentId },
-        data: {
-          impUid: portOnePaymentId,
-          updatedAt: new Date(),
-        },
-      });
-      return { success: true };
-    } catch (error) {
-      console.error('PortOne paymentId 저장 실패:', error);
-      return { success: false };
-    }
-  }
-
-  /**
-   * PortOne API를 통해 결제 상태 확인 및 업데이트
-   * 세션 생성 시 결제 상태가 PENDING이면 호출 (로컬: 폴링, 실운영: 웹훅)
-   * @param paymentId - 우리 DB의 Payment.id
-   * @param portOnePaymentId - PortOne에서 반환한 paymentId (옵션, 없으면 impUid에서 조회)
+   * Verify provider evidence before atomically binding its ID and granting access.
+   * Polling and webhooks share a payment-row lock, so retries grant access once.
    */
   async verifyAndUpdatePaymentStatus(
     paymentId: string,
     portOnePaymentId?: string,
   ): Promise<{ success: boolean; status?: PaymentStatus }> {
     try {
-      // Payment 조회
       const payment = await prisma.payment.findUnique({
-        where: { id: paymentId },
-        include: { order: true },
+        where: { id: paymentId }, include: { order: true },
       });
-
-      if (!payment) {
-        console.warn(`[폴링] Payment를 찾을 수 없습니다: ${paymentId}`);
-        return { success: false };
-      }
-
-      // 이미 COMPLETED 상태면 바로 반환
+      if (!payment?.order) return { success: false };
+      const externalId = portOnePaymentId || payment.order.merchantUid;
+      // Existing checkout uses the server-issued merchantUid as PortOne's ID.
+      if (externalId !== payment.order.merchantUid) return { success: false };
       if (payment.status === PaymentStatus.COMPLETED) {
-        console.log(`[폴링] 이미 결제 완료 상태입니다: ${paymentId}`);
         return { success: true, status: PaymentStatus.COMPLETED };
       }
+      if (!canRecheckPayment(payment)) return { success: false, status: payment.status };
+      const evidence = await portOneService.getPayment(externalId);
+      let customData: { orderId?: string; paymentId?: string };
+      try { customData = JSON.parse(evidence.customData || 'null'); }
+      catch { return { success: false }; }
+      if (
+        evidence.id !== externalId ||
+        !customData || customData.orderId !== payment.orderId ||
+        customData.paymentId !== payment.id ||
+        evidence.amount?.total !== payment.amount ||
+        payment.amount !== payment.order.amount ||
+        evidence.currency !== payment.currency ||
+        payment.currency !== payment.order.currency ||
+        (process.env.NODE_ENV === 'production' && evidence.channel?.type !== 'LIVE')
+      ) return { success: false };
 
-      // PortOne paymentId 결정: 파라미터 > impUid > 실패
-      let actualPortOnePaymentId = portOnePaymentId;
-      if (!actualPortOnePaymentId) {
-        // impUid가 PortOne paymentId인지 확인 (임시 값이 아닌 경우)
-        if (payment.impUid && !payment.impUid.startsWith('IMP')) {
-          actualPortOnePaymentId = payment.impUid;
-          console.log(`[폴링] impUid에서 PortOne paymentId 조회: ${actualPortOnePaymentId}`);
-        } else {
-          console.warn(`[폴링] PortOne paymentId가 아직 저장되지 않았습니다. paymentId: ${paymentId}, impUid: ${payment.impUid}`);
-          return { success: false };
+      const providerStatus = evidence.status.toUpperCase();
+      if (!['PAID', 'FAILED', 'CANCELLED'].includes(providerStatus)) {
+        return { success: false, status: PaymentStatus.PENDING };
+      }
+      return await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM payments WHERE id = ${paymentId} FOR UPDATE`;
+        const current = await tx.payment.findUnique({ where: { id: paymentId }, include: { order: true } });
+        if (!current) return { success: false };
+        if (current.status === PaymentStatus.COMPLETED) {
+          return { success: true, status: PaymentStatus.COMPLETED };
         }
-      } else {
-        // 파라미터로 받은 paymentId를 저장
-        console.log(`[폴링] PortOne paymentId 저장: ${actualPortOnePaymentId}`);
-        await this.savePortOnePaymentId(paymentId, actualPortOnePaymentId);
-      }
-
-      // PortOne API로 결제 정보 조회
-      console.log(`[폴링] PortOne API 호출: ${actualPortOnePaymentId}`);
-      const portOnePayment = await portOneService.getPayment(actualPortOnePaymentId);
-      console.log(`[폴링] PortOne 응답 상태: ${portOnePayment.status}`);
-      console.log(`[폴링] PortOne 응답 전체:`, JSON.stringify(portOnePayment, null, 2));
-      
-      // PortOne 응답에서 결제 방법 추출
-      let extractedPayMethod: string | undefined = undefined;
-      let extractedEasyPayProvider: string | undefined = undefined;
-      
-      if (portOnePayment.channel?.payMethod) {
-        extractedPayMethod = portOnePayment.channel.payMethod;
-        console.log(`[폴링] PortOne에서 payMethod 추출: ${extractedPayMethod}`);
-      }
-      
-      if (portOnePayment.channel?.easyPay?.provider) {
-        extractedEasyPayProvider = portOnePayment.channel.easyPay.provider.toLowerCase();
-        console.log(`[폴링] PortOne에서 easyPayProvider 추출: ${extractedEasyPayProvider}`);
-        
-        // easyPay provider가 있으면 payMethod로도 변환
-        if (!extractedPayMethod) {
-          const providerMap: Record<string, string> = {
-            'kakaopay': 'kakao',
-            'tosspay': 'toss',
-            'naverpay': 'naver',
-          };
-          extractedPayMethod = providerMap[extractedEasyPayProvider] || extractedEasyPayProvider;
-          console.log(`[폴링] easyPayProvider를 payMethod로 변환: ${extractedEasyPayProvider} -> ${extractedPayMethod}`);
-        }
-      }
-      
-      // 결제 상태 확인
-      if (portOnePayment.status === 'PAID' || portOnePayment.status === 'paid') {
-        // 결제 완료 - Payment와 Order 상태를 트랜잭션으로 함께 업데이트
-        console.log(`[폴링] 결제 완료 확인, 상태 업데이트 시작: ${paymentId}`);
-        await prisma.$transaction(async (tx) => {
-          // payMethod와 easyPayProvider 업데이트 (PortOne에서 추출한 값이 있으면 사용, 없으면 기존 값 유지)
-          const updateData: any = {
-            status: PaymentStatus.COMPLETED,
-            paidAt: portOnePayment.paidAt ? new Date(portOnePayment.paidAt) : new Date(),
-            updatedAt: new Date(),
-          };
-          
-          if (extractedPayMethod) {
-            updateData.payMethod = extractedPayMethod;
-            console.log(`[폴링] payMethod 업데이트: ${payment.payMethod} -> ${extractedPayMethod}`);
-          } else {
-            console.log(`[폴링] payMethod 정보 없음, 기존 값 유지: ${payment.payMethod}`);
-          }
-          
-          if (extractedEasyPayProvider) {
-            updateData.easyPayProvider = extractedEasyPayProvider;
-            console.log(`[폴링] easyPayProvider 업데이트: ${payment.easyPayProvider || '(없음)'} -> ${extractedEasyPayProvider}`);
-          } else {
-            console.log(`[폴링] easyPayProvider 정보 없음, 기존 값 유지: ${payment.easyPayProvider || '(없음)'}`);
-          }
-          
-          await tx.payment.update({
-            where: { id: paymentId },
-            data: updateData,
-          });
-
-          // Order 상태도 함께 업데이트
-          if (payment.order) {
-            await tx.order.update({
-              where: { id: payment.order.id },
-              data: {
-                status: OrderStatus.PAID,
-                updatedAt: new Date(),
-              },
-            });
-            await applyUserChatExtensionFromOrderTx(tx, payment.order.id);
-          }
-        });
-
-        console.log(`[폴링] 결제 상태 업데이트 완료: ${paymentId} -> COMPLETED`);
-        return { success: true, status: PaymentStatus.COMPLETED };
-      } else if (portOnePayment.status === 'FAILED' || portOnePayment.status === 'failed' ||
-                 portOnePayment.status === 'CANCELLED' || portOnePayment.status === 'cancelled') {
-        // 결제 실패/취소 - Payment와 Order 상태를 트랜잭션으로 함께 업데이트
-        console.log(`[폴링] 결제 실패/취소 확인, 상태 업데이트: ${paymentId} -> ${portOnePayment.status}`);
-        await prisma.$transaction(async (tx) => {
-          await tx.payment.update({
-            where: { id: paymentId },
-            data: {
-              status: PaymentStatus.FAILED,
-              updatedAt: new Date(),
-            },
-          });
-
-          // Order 상태도 함께 업데이트
-          if (payment.order) {
-            await tx.order.update({
-              where: { id: payment.order.id },
-              data: {
-                status: OrderStatus.CANCELLED,
-                updatedAt: new Date(),
-              },
-            });
-          }
-        });
-
-        return { success: false, status: PaymentStatus.FAILED };
-      }
-
-      // 아직 PENDING 상태
-      console.log(`[폴링] 아직 결제 대기 중: ${paymentId}, PortOne 상태: ${portOnePayment.status}`);
-      return { success: false, status: PaymentStatus.PENDING };
+        if (!canRecheckPayment(current)) return { success: false, status: current.status };
+        if (!current.order || current.orderId !== payment.orderId || current.order.userId !== payment.order.userId ||
+            current.order.merchantUid !== externalId || current.amount !== evidence.amount?.total ||
+            current.amount !== current.order.amount || current.currency !== evidence.currency ||
+            current.currency !== current.order.currency) return { success: false };
+        // Unique impUid assignment and the grant commit together; any failure rolls back.
+        const paid = providerStatus === 'PAID';
+        const status = paid ? PaymentStatus.COMPLETED : PaymentStatus.FAILED;
+        const provider = evidence.method?.provider?.toLowerCase() || evidence.channel?.easyPay?.provider?.toLowerCase();
+        const methods: Record<string, string> = {
+          PaymentMethodCard: 'card', PaymentMethodTransfer: 'transfer',
+          PaymentMethodVirtualAccount: 'virtual_account',
+        };
+        await tx.payment.update({ where: { id: paymentId }, data: {
+          impUid: externalId, status,
+          paidAt: paid ? (evidence.paidAt ? new Date(evidence.paidAt) : new Date()) : null,
+          ...(provider ? { easyPayProvider: provider, payMethod: ({ kakaopay: 'kakao', tosspay: 'toss', naverpay: 'naver' } as Record<string, string>)[provider] || provider } : {}),
+          ...(!provider && evidence.method && methods[evidence.method.type] ? { payMethod: methods[evidence.method.type] } : {}),
+        } });
+        await tx.order.update({ where: { id: payment.orderId }, data: {
+          status: paid ? OrderStatus.PAID : OrderStatus.CANCELLED,
+        } });
+        if (paid) await applyUserChatExtensionFromOrderTx(tx, payment.orderId);
+        return { success: paid, status };
+      });
     } catch (error) {
-      console.error(`[폴링] PortOne 결제 상태 확인 실패: ${paymentId}`, error);
-      // PortOne API 호출 실패 시에도 기존 상태 유지
+      console.error('결제 검증 실패:', error);
       return { success: false };
     }
   }

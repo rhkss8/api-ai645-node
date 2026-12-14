@@ -6,6 +6,9 @@ import { IAIService, AIGenerateChatParams, AIGenerateDocumentParams } from '../.
 import { ChatResponse, DocumentResponse } from '../../types/fortune';
 import { generateChatFortunePrompt } from '../../prompts/chatFortunePrompt';
 import { generateDocumentFortunePrompt } from '../../prompts/documentFortunePrompt';
+import { SAJU_CHAT_SYSTEM } from '../../prompts/chat/saju.prompt';
+import { SAJU_DOCUMENT_SYSTEM, SAJU_CHAT_INVITATION } from '../../prompts/document/saju.prompt';
+import { RESPONSE_VOICE } from '../../prompts/responseVoice';
 import { normalizeChatResponseCopy, normalizeDocumentResponseCopy } from '../../utils/normalizeFortuneCopy';
 
 export class OpenAIService implements IAIService {
@@ -37,7 +40,9 @@ export class OpenAIService implements IAIService {
         messages: [
           {
             role: 'system',
-            content: `당신은 전문 운세 상담사입니다. 응답은 반드시 JSON만 출력하며, 허용되는 키는 "message"(한 덩어리 이야기)와 "nextQuestions"(배열) 두 개뿐입니다. summary, points, tips, disclaimer 등 다른 키는 사용하지 마세요.`,
+            content: params.category === 'SAJU'
+              ? SAJU_CHAT_SYSTEM
+              : `포포춘 운세 상담을 제공합니다. ${RESPONSE_VOICE} 응답은 반드시 JSON만 출력하며, 허용되는 키는 "message"(한 덩어리 이야기)와 "nextQuestions"(배열) 두 개뿐입니다. summary, points, tips, disclaimer 등 다른 키는 사용하지 마세요.`,
           },
           {
             role: 'user',
@@ -59,6 +64,9 @@ export class OpenAIService implements IAIService {
         response_format: { type: 'json_object' },
       });
 
+      if (params.category === 'SAJU' && completion.choices[0]?.finish_reason === 'length') {
+        throw new Error('사주 답변이 중간에 잘렸습니다.');
+      }
       const response = completion.choices[0]?.message.content;
       if (!response) {
         throw new Error('GPT 응답을 받지 못했습니다.');
@@ -74,7 +82,7 @@ export class OpenAIService implements IAIService {
         if (!Array.isArray(anyParsed.nextQuestions)) {
           anyParsed.nextQuestions = [];
         }
-        return normalizeChatResponseCopy(anyParsed as ChatResponse);
+        return normalizeChatResponseCopy(anyParsed as ChatResponse, params.category, params.userData);
       }
 
       // V1 수신 시 V2로 변환 (프롬프트는 message+nextQuestions만 요구하나, 모델이 구 형식으로 올 경우 한 덩어리로 합침)
@@ -90,7 +98,7 @@ export class OpenAIService implements IAIService {
           .join(' ');
         const oneBlock = extra ? `${anyParsed.summary}\n\n${extra}` : anyParsed.summary;
         const nextQuestions = Array.isArray(anyParsed.nextQuestions) ? anyParsed.nextQuestions : [];
-        return normalizeChatResponseCopy({ message: oneBlock, nextQuestions } as ChatResponse);
+        return normalizeChatResponseCopy({ message: oneBlock, nextQuestions } as ChatResponse, params.category, params.userData);
       }
 
       throw new Error('GPT 응답 형식이 올바르지 않습니다. message 또는 summary 필드가 필요합니다.');
@@ -107,6 +115,7 @@ export class OpenAIService implements IAIService {
 
   async generateDocumentResponse(params: AIGenerateDocumentParams): Promise<DocumentResponse> {
     try {
+      const requestedAt = new Date();
       const prompt = generateDocumentFortunePrompt({
         category: params.category,
         userInput: params.userInput,
@@ -118,7 +127,9 @@ export class OpenAIService implements IAIService {
         messages: [
           {
             role: 'system',
-            content: `당신은 전문 운세 분석가입니다. 상세한 운세 리포트를 작성하며, 반드시 JSON 형식으로만 응답해주세요.`,
+            content: params.category === 'SAJU'
+              ? SAJU_DOCUMENT_SYSTEM
+              : `포포춘 운세 풀이를 제공합니다. ${RESPONSE_VOICE} 상세한 운세 리포트를 작성하며, 반드시 JSON 형식으로만 응답해주세요.`,
           },
           {
             role: 'user',
@@ -130,6 +141,9 @@ export class OpenAIService implements IAIService {
         response_format: { type: 'json_object' },
       });
 
+      if (params.category === 'SAJU' && completion.choices[0]?.finish_reason === 'length') {
+        throw new Error('사주 답변이 중간에 잘렸습니다.');
+      }
       const response = completion.choices[0]?.message.content;
       if (!response) {
         throw new Error('GPT 응답을 받지 못했습니다.');
@@ -143,12 +157,18 @@ export class OpenAIService implements IAIService {
       }
 
       // chatPrompt가 없으면 기본값 설정
-      const chatPrompt = parsed.chatPrompt ?? '더 자세한 상담을 원하시나요? 홍시를 사용해 채팅으로 이어보세요!';
+      const chatPrompt = params.category === 'SAJU'
+        ? (typeof parsed.chatPrompt === 'string' && parsed.chatPrompt.trim()) || SAJU_CHAT_INVITATION
+        : parsed.chatPrompt ?? '더 자세한 상담을 원하시나요? 홍시를 사용해 채팅으로 이어보세요!';
 
       // 날짜 설정 (Asia/Seoul 기준)
       const now = new Date();
       const seoulTime = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Seoul' }));
-      const date = seoulTime.toISOString().split('T')[0] as string;
+      const date = params.category === 'SAJU'
+        ? new Date(requestedAt.getTime() + 9 * 3600000).toISOString().slice(0, 10)
+        : params.category === 'DAILY' && params.userData?.dailyTargetDate
+        ? (parsed.date || params.userData.dailyTargetDate)
+        : seoulTime.toISOString().split('T')[0] as string;
 
       const ensured: DocumentResponse = {
         title: parsed.title as string,
@@ -160,7 +180,7 @@ export class OpenAIService implements IAIService {
         chatPrompt,
       };
 
-      return normalizeDocumentResponseCopy(ensured);
+      return normalizeDocumentResponseCopy(ensured, params.category);
     } catch (error) {
       console.error('문서형 운세 리포트 생성 중 오류:', error);
       const source = error as {

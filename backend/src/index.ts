@@ -117,8 +117,8 @@ app.get('/', (req, res) => {
       environment: env.NODE_ENV,
       status: 'All systems operational',
       features: [
-        '채팅형 운세 상담 (GPT-4o)',
-        '문서형 운세 리포트 (GPT-4o)',
+        '채팅형 운세 상담',
+        '문서형 운세 리포트',
         '12가지 운세 카테고리',
         '홍시(복채) 기반 시간 관리',
         'Clean Architecture 구조',

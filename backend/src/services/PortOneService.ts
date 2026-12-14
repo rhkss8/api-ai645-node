@@ -2,11 +2,13 @@ import { PaymentClient } from '@portone/server-sdk';
 import { prisma } from '../config/database';
 
 export interface PortOneV2PaymentResponse {
-  paymentId: string;
+  id: string;
+  currency: string;
+  method?: { type: string; provider?: string };
   orderName: string;
   amount: {
     total: number;
-    currency: string;
+    currency?: string;
   };
   status: string;
   customData?: string;
@@ -62,7 +64,7 @@ export class PortOneService {
     
     return (
       payment.amount.total === expectedAmount &&
-      payment.amount.currency === expectedCurrency
+      payment.currency === expectedCurrency
     );
   }
 

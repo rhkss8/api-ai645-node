@@ -30,7 +30,7 @@ export const createFortuneRoutes = (
    *   post:
    *     operationId: createFortuneSession
    *     summary: 운세 세션 생성
-   *     description: 채팅형 또는 문서형 운세 세션을 생성합니다. 문서형은 결제 필수, 채팅형은 결제 또는 무료 홍시 선택 가능.
+   *     description: 채팅형은 계정 이용권이 필요합니다. 문서형은 결제 필수이며 category=DAILY, formType=DAILY, mode=DOCUMENT 조합만 로그인 사용자당 한국시간 하루 1회 무료입니다. 무료 오늘의 운세는 생년월일 userData가 필요하고 결제 ID와 혼합할 수 없습니다. 최초 입력을 고정하며 당일 재요청은 기존 세션을 반환합니다. 생성 실패/5분 초과 지연 시 503(DAILY_GENERATION_FAILED/DAILY_GENERATION_STALLED)을 반환하며 자동 재생성하지 않습니다.
    *     tags: [Fortune]
    *     security:
    *       - bearerAuth: []
@@ -67,7 +67,7 @@ export const createFortuneRoutes = (
    *                 example: "1990년 1월 1일 오전 10시에 태어났어요"
    *               userData:
    *                 type: object
-   *                 description: 구조화된 운세 데이터 (선택사항, 이름, 생년월일, 성별 등)
+   *                 description: 구조화된 운세 데이터. 무료 DAILY는 birthDate(YYYY-MM-DD), gender(male/female) 필수이며 name, birthTime(HH:mm, 23-01 등 기존 12지지 구간 또는 unknown), birthDateType(solar/lunar)만 추가 허용합니다. 서버 날짜·결과·이용권 메타데이터는 입력할 수 없습니다.
    *                 example:
    *                   name: "홍길동"
    *                   birthDate: "1990-05-14"
@@ -95,7 +95,7 @@ export const createFortuneRoutes = (
    *                     description: 양력/음력
    *               paymentId:
    *                 type: string
-   *                 description: 결제 ID (문서형 필수, 채팅형 선택)
+   *                 description: 결제 ID (유료 문서형 필수, 무료 DAILY에서는 금지, 채팅형 선택)
    *                 example: "clx1234567890"
    *               portOnePaymentId:
    *                 type: string
@@ -246,7 +246,7 @@ export const createFortuneRoutes = (
    *   post:
    *     operationId: sendChatMessage
    *     summary: 채팅형 운세 메시지 전송
-   *     description: 활성 세션에서 AI 운세 상담 메시지를 전송하고 응답을 받습니다.
+   *     description: 활성 세션에서 운세 상담 메시지를 전송하고 응답을 받습니다.
    *     tags: [Fortune]
    *     security:
    *       - bearerAuth: []
@@ -382,7 +382,7 @@ export const createFortuneRoutes = (
    *                   type: string
    *                   example: "세션을 찾을 수 없습니다."
    *       429:
-   *         description: AI 서비스 할당량 초과
+   *         description: 상담 요청 처리량 초과
    *         content:
    *           application/json:
    *             schema:
@@ -396,7 +396,7 @@ export const createFortuneRoutes = (
    *                   example: "AI_QUOTA_EXCEEDED"
    *                 message:
    *                   type: string
-   *                   example: "AI 서비스 할당량이 초과되었습니다. 잠시 후 다시 시도해주세요."
+   *                   example: "현재 상담 요청이 많습니다. 잠시 후 다시 시도해주세요."
    *                 data:
    *                   type: object
    *                   properties:
@@ -408,7 +408,7 @@ export const createFortuneRoutes = (
    *                       description: 재시도 권장 시간 (초)
    *                       example: 60
    *       500:
-   *         description: AI 응답 생성 실패 또는 서버 오류
+   *         description: 상담 답변 생성 실패 또는 서버 오류
    *         content:
    *           application/json:
    *             schema:
@@ -446,7 +446,7 @@ export const createFortuneRoutes = (
    *   post:
    *     operationId: createDocumentReport
    *     summary: 문서형 운세 리포트 생성
-   *     description: 결제 완료된 문서형 세션에서 운세 리포트를 생성합니다. (결제 필수)
+   *     description: 기존 직접 생성 경로는 결제 식별자가 없어 403으로 거절됩니다. 유료 문서 및 무료 DAILY는 POST /api/v1/fortune/session을 사용하세요.
    *     tags: [Fortune]
    *     security:
    *       - bearerAuth: []
@@ -477,7 +477,7 @@ export const createFortuneRoutes = (
    *                 example: "1990년 1월 1일 오전 10시에 태어났어요"
    *               userData:
    *                 type: object
-   *                 description: 구조화된 운세 데이터 (선택사항, 이름, 생년월일, 성별 등)
+   *                 description: 구조화된 운세 데이터. 무료 DAILY는 birthDate(YYYY-MM-DD), gender(male/female) 필수이며 name, birthTime(HH:mm, 23-01 등 기존 12지지 구간 또는 unknown), birthDateType(solar/lunar)만 추가 허용합니다. 서버 날짜·결과·이용권 메타데이터는 입력할 수 없습니다.
    *                 example:
    *                   name: "홍길동"
    *                   birthDate: "1990-05-14"
@@ -575,6 +575,8 @@ export const createFortuneRoutes = (
    *         description: 세션 조회 성공
    *       401:
    *         description: 인증 필요
+   *       403:
+   *         description: 권한 없음
    *       404:
    *         description: 세션을 찾을 수 없음
    */
@@ -746,7 +748,7 @@ export const createFortuneRoutes = (
    *       
    *       **중요**: 최근 문서형 세션은 백그라운드 문서 생성 중일 수 있으며, 이때는 `pending=true`, `documentStatus=PENDING`으로 응답할 수 있습니다.
    *       백그라운드 생성이 실패하면 `429` 또는 `500` 에러로 조기 전환됩니다.
-   *       오래된 문서형 세션은 legacy 복구를 위해 조회 시점 fallback 생성이 동작할 수 있습니다.
+   *       조회는 AI 생성을 실행하지 않습니다. 유료 실패 문서는 구매내역의 명시적 재생성을 사용합니다. 무료 DAILY 실패 또는 5분 초과 생성 지연은 503(DAILY_GENERATION_FAILED/DAILY_GENERATION_STALLED)이며 고객지원 확인이 필요합니다.
    *     tags: [Fortune]
    *     security: []
    *     parameters:
@@ -816,9 +818,9 @@ export const createFortuneRoutes = (
    *       404:
    *         description: 세션을 찾을 수 없음 (SESSION_EXPIRED)
    *       429:
-   *         description: AI 서비스 할당량 초과 (AI_QUOTA_EXCEEDED)
+   *         description: 상담 요청 처리량 초과 (AI_QUOTA_EXCEEDED)
    *       503:
-   *         description: AI 서비스 일시 장애/과부하 (AI_SERVICE_UNAVAILABLE)
+   *         description: 상담 서비스 일시 장애/과부하 (AI_SERVICE_UNAVAILABLE)
    *       500:
    *         description: 서버 오류
    */
@@ -1220,8 +1222,8 @@ export const createFortuneRoutes = (
    * /api/v1/fortune/payment/{paymentId}/cancel:
    *   post:
    *     operationId: cancelFortunePayment
-   *     summary: 운세 결제 취소
-   *     description: 사용자가 완료된 결제를 취소합니다. 결제 상태와 주문 상태가 CANCELLED로 변경되고, 관련 세션이 비활성화됩니다.
+   *     summary: 운세 결제창 종료 기록
+   *     description: 결제 확인 전 PENDING 주문에 한해 결제창 종료를 USER_CANCELLED로 기록합니다. 실제 PG 환불을 수행하지 않으며 완료된 결제와 기존 이용권·상담은 변경하지 않습니다.
    *     tags: [Fortune]
    *     security:
    *       - bearerAuth: []
@@ -1361,12 +1363,20 @@ export const createFortuneRoutes = (
    *                             type: string
    *                           payment:
    *                             type: object
+   *                             properties:
+   *                               id:
+   *                                 type: string
+   *                               canRecheck:
+   *                                 type: boolean
    *                           metadata:
    *                             type: object
    *                           session:
    *                             type: object
    *                           result:
    *                             type: object
+   *                             properties:
+   *                               canStartDocument:
+   *                                 type: boolean
    *                           createdAt:
    *                             type: string
    *                             format: date-time
@@ -1434,6 +1444,10 @@ export const createFortuneRoutes = (
    *                       type: object
    *                       nullable: true
    *                       properties:
+   *                         id:
+   *                           type: string
+   *                         canRecheck:
+   *                           type: boolean
    *                         status:
    *                           type: string
    *                           enum: [PENDING, COMPLETED, FAILED, CANCELLED, USER_CANCELLED, REFUNDED]
@@ -1513,6 +1527,8 @@ export const createFortuneRoutes = (
    *                           type: string
    *                           nullable: true
    *                         canRegenerate:
+   *                           type: boolean
+   *                         canStartDocument:
    *                           type: boolean
    *                     createdAt:
    *                       type: string
