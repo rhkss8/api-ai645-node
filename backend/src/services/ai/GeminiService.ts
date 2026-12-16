@@ -47,13 +47,13 @@ export class GeminiService implements IAIService {
         generationConfig: {
           temperature: 0.7,
           maxOutputTokens: 10000,
-          // responseMimeType: 'application/json', // 일부 모델에서 지원하지 않을 수 있음
+          responseMimeType: 'application/json',
         },
       });
 
       const systemInstruction = params.category === 'SAJU'
         ? SAJU_CHAT_SYSTEM
-        : `포포춘 운세 상담을 제공합니다. ${RESPONSE_VOICE} 응답은 반드시 JSON만 출력하며, 허용되는 키는 "message"(한 덩어리 이야기)와 "nextQuestions"(배열) 두 개뿐입니다. summary, points, tips, disclaimer 등 다른 키는 사용하지 마세요.`;
+        : `포포춘 운세 상담을 제공합니다. ${RESPONSE_VOICE} 응답은 반드시 JSON만 출력하며, 허용되는 키는 "message"(읽기 쉬운 본문)와 "nextQuestions"(배열) 두 개뿐입니다. summary, points, tips, disclaimer 등 다른 키는 사용하지 마세요.`;
       const fullPrompt = `${systemInstruction}\n\n${prompt}\n\n중요: JSON만 반환. 키는 message와 nextQuestions만 사용.`;
 
       const result = params.image
@@ -76,11 +76,8 @@ export class GeminiService implements IAIService {
 
       // finishReason 확인
       const finishReason = result.response.candidates?.[0]?.finishReason;
-      if (params.category === 'SAJU' && finishReason === 'MAX_TOKENS') {
-        throw new Error('사주 답변이 중간에 잘렸습니다.');
-      }
       if (finishReason === 'MAX_TOKENS') {
-        console.warn('⚠️ Gemini 응답이 토큰 제한으로 잘렸습니다. maxOutputTokens를 늘려주세요.');
+        throw new Error('운세 답변이 중간에 잘렸습니다.');
       }
 
       // 응답 텍스트 추출 (여러 방법 시도)
@@ -163,19 +160,15 @@ export class GeminiService implements IAIService {
         model: this.modelName,
         generationConfig: {
           temperature: 0.7,
-          maxOutputTokens: 10000, // 문서형은 최대 10000 토큰까지 사용 가능
-          // responseMimeType: 'application/json', // 일부 모델에서 지원하지 않을 수 있음
+          maxOutputTokens: params.category === 'NEW_YEAR' || params.category === 'TOJEONG' ? 16000 : 10000,
+          responseMimeType: 'application/json',
         },
       });
 
-      const systemInstruction = `포포춘 사주 풀이를 제공합니다. ${RESPONSE_VOICE} 상세하고 자세한 운세 리포트를 작성하며, 반드시 JSON 형식으로만 응답해주세요. 최대한 상세하고 풍부한 내용으로 작성해주세요.`;
-      const fullPrompt = params.category === 'SAJU'
-        ? `${SAJU_DOCUMENT_SYSTEM}\n\n${prompt}`
-        : `${systemInstruction}\n\n${prompt}\n\n중요:\x20
-1. 반드시 JSON 형식으로만 응답해주세요. 다른 설명 없이 JSON만 반환해주세요.
-2. 최대한 상세하고 풍부한 내용으로 작성해주세요. 가능한 한 많은 정보를 포함해주세요.
-3. 본문(content)은 최소 1000자 이상, 가능하면 2000자 이상으로 상세하게 작성해주세요.
-4. 조언(advice)과 주의사항(warnings)도 구체적이고 실용적으로 작성해주세요.`;
+      const systemInstruction = params.category === 'SAJU'
+        ? SAJU_DOCUMENT_SYSTEM
+        : `포포춘 운세 리포트입니다. ${RESPONSE_VOICE} 지정된 항목과 순서를 지켜 완결된 JSON만 반환하세요.`;
+      const fullPrompt = `${systemInstruction}\n\n${prompt}`;
 
       const result = await model.generateContent(fullPrompt);
 
@@ -187,11 +180,8 @@ export class GeminiService implements IAIService {
 
       // finishReason 확인
       const finishReason = result.response.candidates?.[0]?.finishReason;
-      if (params.category === 'SAJU' && finishReason === 'MAX_TOKENS') {
-        throw new Error('사주 답변이 중간에 잘렸습니다.');
-      }
       if (finishReason === 'MAX_TOKENS') {
-        console.warn('⚠️ Gemini 응답이 토큰 제한으로 잘렸습니다. maxOutputTokens를 늘려주세요.');
+        throw new Error('운세 답변이 중간에 잘렸습니다.');
       }
 
       // 응답 텍스트 추출 (여러 방법 시도)
@@ -225,47 +215,7 @@ export class GeminiService implements IAIService {
         cleanedResponse = cleanedResponse.replace(/^```\s*/, '').replace(/\s*```$/, '');
       }
 
-      // MAX_TOKENS로 잘렸을 경우, 불완전한 JSON을 복구 시도
-      if (finishReason === 'MAX_TOKENS') {
-        // 마지막 불완전한 JSON 객체를 닫기 시도
-        if (!cleanedResponse.endsWith('}')) {
-          // 마지막 불완전한 문자열이나 배열을 닫기
-          const lastBraceIndex = cleanedResponse.lastIndexOf('}');
-          const lastBracketIndex = cleanedResponse.lastIndexOf(']');
-          const lastQuoteIndex = cleanedResponse.lastIndexOf('"');
-          
-          if (lastBraceIndex > 0) {
-            // 가장 마지막 닫는 중괄호 이후의 불완전한 부분 제거
-            cleanedResponse = cleanedResponse.substring(0, lastBraceIndex + 1);
-          } else if (lastBracketIndex > 0) {
-            // 배열이 열려있으면 닫기
-            cleanedResponse = cleanedResponse.substring(0, lastBracketIndex + 1) + '}';
-          } else if (lastQuoteIndex > 0) {
-            // 문자열이 열려있으면 닫기
-            const beforeQuote = cleanedResponse.substring(0, lastQuoteIndex + 1);
-            cleanedResponse = beforeQuote + '"';
-          }
-        }
-      }
-
-      let parsed: Partial<DocumentResponse>;
-      try {
-        parsed = JSON.parse(cleanedResponse) as Partial<DocumentResponse>;
-      } catch (parseError: any) {
-        console.error('JSON 파싱 실패:', {
-          error: parseError.message,
-          finishReason,
-          responseLength: cleanedResponse.length,
-          responsePreview: cleanedResponse.substring(0, 500),
-        });
-        
-        // MAX_TOKENS로 잘렸을 경우 더 자세한 에러 메시지
-        if (finishReason === 'MAX_TOKENS') {
-          throw new Error('응답이 토큰 제한으로 잘려서 완전한 JSON을 생성하지 못했습니다. maxOutputTokens를 더 늘려주세요.');
-        }
-        
-        throw new Error(`JSON 파싱 실패: ${parseError.message}`);
-      }
+      const parsed = JSON.parse(cleanedResponse) as Partial<DocumentResponse>;
 
       // 유효성 검증
       if (!parsed.title || !parsed.summary || !parsed.content || !parsed.advice || !parsed.warnings) {
@@ -275,16 +225,12 @@ export class GeminiService implements IAIService {
       // chatPrompt가 없으면 기본값 설정
       const chatPrompt = params.category === 'SAJU'
         ? (typeof parsed.chatPrompt === 'string' && parsed.chatPrompt.trim()) || SAJU_CHAT_INVITATION
-        : parsed.chatPrompt ?? '더 자세한 상담을 원하시나요? 홍시를 사용해 채팅으로 이어보세요!';
+        : (typeof parsed.chatPrompt === 'string' && parsed.chatPrompt.trim()) || '이 풀이에서 지금 제 상황에 먼저 적용할 것은 무엇인가요?';
 
       // 날짜 설정 (Asia/Seoul 기준)
-      const now = new Date();
-      const seoulTime = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Seoul' }));
-      const date = params.category === 'SAJU'
-        ? new Date(requestedAt.getTime() + 9 * 3600000).toISOString().slice(0, 10)
-        : params.category === 'DAILY' && params.userData?.dailyTargetDate
+      const date = params.category === 'DAILY' && params.userData?.dailyTargetDate
         ? (parsed.date || params.userData.dailyTargetDate)
-        : seoulTime.toISOString().split('T')[0] as string;
+        : new Date(requestedAt.getTime() + 9 * 3600000).toISOString().slice(0, 10);
 
       const ensured: DocumentResponse = {
         title: parsed.title as string,

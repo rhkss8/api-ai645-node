@@ -18,7 +18,7 @@ function removeRepeatedPersonalAddress(text: string): string {
 }
 
 function paragraphizeLongProse(text: string): string {
-  if (!text || text.includes('\n\n')) {
+  if (!text || text.includes('\n')) {
     return text;
   }
 
@@ -40,7 +40,7 @@ function paragraphizeLongProse(text: string): string {
 }
 
 function normalizeLineCopy(text: string): string {
-  let normalized = text;
+  let normalized = text.replace(/\r\n?/g, '\n');
 
   normalized = normalized
     .replace(/\*\*(.+?)\*\*/g, '$1')
@@ -51,7 +51,7 @@ function normalizeLineCopy(text: string): string {
   }
 
   normalized = normalized
-    .replace(/\s{2,}/g, ' ')
+    .replace(/[ \t]{2,}/g, ' ')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -72,10 +72,10 @@ export function normalizeDocumentResponseCopy(response: DocumentResponse, catego
     warnings: response.warnings.map((item) => normalizeLineCopy(item)),
     chatPrompt: normalizeLineCopy(response.chatPrompt),
   };
-  if (category === 'SAJU' && (!normalized.title || !normalized.summary || !normalized.content
+  if ((!normalized.title || !normalized.summary || !normalized.content
     || !normalized.advice.length || !normalized.warnings.length
     || [...normalized.advice, ...normalized.warnings].some(item => !item))) {
-    throw new Error('사주 리포트가 완성되지 않았습니다.');
+    throw new Error('운세 리포트가 완성되지 않았습니다.');
   }
   return normalized;
 }
@@ -83,7 +83,7 @@ export function normalizeDocumentResponseCopy(response: DocumentResponse, catego
 export function normalizeChatResponseCopy(response: ChatResponse, category?: string, profile?: Record<string, unknown>): ChatResponse {
   if (isChatResponseV2(response)) {
     const message = normalizeLineCopy(response.message);
-    if (category === 'SAJU' && !message) throw new Error('사주 상담 답변이 비어 있습니다.');
+    if (!message) throw new Error('운세 상담 답변이 비어 있습니다.');
     if (category === 'SAJU') {
       const answer = groundedSajuMessage(message, profile);
       const suggestions = /[?？]$|알려주세요[.]?$/.test(answer) ? [] : sajuQuickQuestions(response.nextQuestions);
@@ -92,7 +92,7 @@ export function normalizeChatResponseCopy(response: ChatResponse, category?: str
     return {
       ...response,
       message,
-      nextQuestions: (response.nextQuestions || []).map((item) => normalizeLineCopy(item)),
+      nextQuestions: [...new Set((response.nextQuestions || []).filter(item => typeof item === 'string').map(normalizeLineCopy).filter(Boolean))].slice(0, 2),
     };
   }
 
@@ -102,6 +102,6 @@ export function normalizeChatResponseCopy(response: ChatResponse, category?: str
     points: response.points.map((item) => normalizeLineCopy(item)),
     tips: response.tips.map((item) => normalizeLineCopy(item)),
     disclaimer: normalizeLineCopy(response.disclaimer),
-    nextQuestions: (response.nextQuestions || []).map((item) => normalizeLineCopy(item)),
+    nextQuestions: [...new Set((response.nextQuestions || []).filter(item => typeof item === 'string').map(normalizeLineCopy).filter(Boolean))].slice(0, 2),
   };
 }

@@ -19,6 +19,17 @@ import {
   isAdminRole,
 } from '../utils/adminPaymentBypass';
 
+/** 사진이 전송되지 않는 새 문서만 대상으로 한다. 기존 결제의 세션 재조회는 허용한다. */
+function requireHandObservation(session: FortuneSession) {
+  if (session.category !== FortuneCategory.HAND) return;
+  const text = (session.userInput || '').split('\n')[0]?.replace(/^손금 관찰:\s*/, '') ?? '';
+  if (text.replace(/\s/g, '').length < 5 ||
+    !/(선(?!생)|줄|손바닥|손가락|손목|엄지|검지|중지|약지|새끼)/.test(text) ||
+    !/(길(?!이|일)|길이.{0,5}\d|긴\s*선|짧|깊|얕|진하|진해|흐리|흐려|굵|가늘|얇|휘|굽|구부|갈라|갈래|끊|이어|위쪽|아래|쪽|중앙|가운데|겹|교차|여러|두\s*개|두\s*줄|일자|직선|곡선|선명|희미|잘 안 보|손목에서|부터.{1,12}까지)/.test(text)) {
+    throw new CustomError('손바닥에 보이는 선의 위치나 모양을 적어 주세요. 예) 감정선이 길고 위로 휘어져요.', 400, 'INVALID_REQUEST');
+  }
+}
+
 export interface CreateSessionParams {
   userId: string;
   category: FortuneCategory;
@@ -121,6 +132,7 @@ export class CreateFortuneSessionUseCase {
         // PENDING, COMPLETED and FAILED are all retries of the same purchase.
         return { session: existing, created: false };
       }
+      requireHandObservation(session);
       const created = await repository.create(session);
       await tx.paymentDetail.create({ data: {
         paymentId, sessionId: created.id, sessionType: 'DOCUMENT', category: session.category,
@@ -332,6 +344,7 @@ export class CreateFortuneSessionUseCase {
       );
 
       session.validate();
+      if (!paymentId) requireHandObservation(session);
       const reservation = paymentId
         ? await this.reserveDocumentSession(paymentId, session)
         : { session: await this.sessionRepository.create(session), created: true };

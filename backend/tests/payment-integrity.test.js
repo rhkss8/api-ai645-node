@@ -61,7 +61,7 @@ function fixture() {
     '../utils/idGenerator': {}, './PortOneService': { PortOneService: class { getPayment = getPayment; } },
     '../utils/userChatEntitlement': { applyUserChatExtensionFromOrderTx: extend },
   });
-  const types = { FortuneCategory: { DAILY: 'DAILY' }, FormType: { DAILY: 'DAILY', TRADITIONAL: 'TRADITIONAL' }, SessionMode: { DOCUMENT: 'DOCUMENT', CHAT: 'CHAT' }, FortuneProductType: { DOCUMENT_REPORT: 'DOCUMENT_REPORT', CHAT_SESSION: 'CHAT_SESSION' } };
+  const types = { FortuneCategory: { DAILY: 'DAILY', HAND: 'HAND' }, FormType: { DAILY: 'DAILY', TRADITIONAL: 'TRADITIONAL' }, SessionMode: { DOCUMENT: 'DOCUMENT', CHAT: 'CHAT' }, FortuneProductType: { DOCUMENT_REPORT: 'DOCUMENT_REPORT', CHAT_SESSION: 'CHAT_SESSION' } };
   const { FortuneSession } = load('entities/FortuneSession.ts', { '../types/fortune': types });
   const { PrismaFortuneSessionRepository } = load('repositories/impl/PrismaFortuneSessionRepository.ts', { '../../entities/FortuneSession': { FortuneSession } });
   let sequence = 0;
@@ -154,6 +154,19 @@ describe('document purchase reservation', () => {
   ])('rejects %s', async (_, mutate) => {
     const f = paid(); mutate(f); await expect(f.useCase.execute(f.request)).rejects.toThrow();
     expect(f.sessions).toHaveLength(0); expect(f.generate).not.toHaveBeenCalled();
+  });
+  test('hand reports require observations before first reservation without losing a completed payment', async () => {
+    const f = paid();
+    f.order.metadata.category = f.request.category = 'HAND';
+    for (const userInput of ['손금 관찰:   ', '재물운 궁금', '손금 관찰: 감정선이 궁금해요', '감정선 길이가 궁금해요', '사업 시작하면 성공할지 손금을 봐주세요 선생님']) {
+      await expect(f.useCase.execute({ ...f.request, userInput })).rejects.toThrow(/손바닥/);
+    }
+    expect(f.details).toHaveLength(0);
+    expect(f.generate).not.toHaveBeenCalled();
+    const session = await f.useCase.execute({ ...f.request, userInput: '손금 관찰: 감정선이 길고 위로 휘어져요.\n기타 정보' });
+    expect((await f.useCase.execute(f.request)).id).toBe(session.id);
+    expect(f.details).toHaveLength(1);
+    expect(f.generate).toHaveBeenCalledTimes(1);
   });
   test('concurrent requests and retries return same session, one AI call', async () => {
     const f = paid(); const results = await Promise.all([f.useCase.execute(f.request), f.useCase.execute(f.request)]);

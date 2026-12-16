@@ -1,4 +1,4 @@
-import { calculateFourPillars, getSolarTermsOfYear, isValidSolarDate, lunarToSolar } from 'manseryeok';
+import { type Pillar, getTenGod, getBranchTenGod, calculateFourPillars, getSolarTermsOfYear, isValidSolarDate, lunarToSolar } from 'manseryeok';
 
 type Inputs = Record<string, unknown>;
 const kst = (date: Date) => new Date(date.getTime() + 9 * 3600000).toISOString().slice(0, 16) + '+09:00';
@@ -38,6 +38,7 @@ function natal(input: Inputs) {
   return {
     연주: [a.yearString, a.yearElement, a.tenGods.year],
     월주: [a.monthString, a.monthElement, a.tenGods.month],
+    일간: a.day.heavenlyStem,
     일주: [a.dayString, a.dayElement, a.tenGods.day],
     시주: showHour ? [a.hourString, a.hourElement, a.tenGods.hour] : '미상',
     대운: showHour && luck && luck.startAge === b.luckPillars?.startAge
@@ -62,4 +63,26 @@ export function sajuCalendar(input: Inputs, now = new Date()) {
   return { 기준: '한국 표준시, 자정 일진 변경, 진태양시 보정 없음', 현재: time,
     절기: current?.name, 다음절입: next && [next.name, kst(next.date)],
     세운: today.yearString, 월운: today.monthString, 일진: today.dayString, 명식 };
+}
+
+/** 달력의 연초와 입춘을 구분하고, 절입 전후의 두 월주를 함께 제공한다. */
+export function annualCalendar(year: number, natalChart: ReturnType<typeof sajuCalendar>["명식"]) {
+  const dayMaster = typeof natalChart === 'object' ? natalChart.일간 : undefined;
+  const pillars = (year: number, month: number) =>
+    calculateFourPillars({ year, month, day: 15, hour: 12, minute: 0 });
+  const describe = (pair: Pillar) => {
+    const label = pair.heavenlyStem + pair.earthlyBranch;
+    return dayMaster ? [label, getTenGod(dayMaster, pair.heavenlyStem), getBranchTenGod(dayMaster, pair.earthlyBranch)] : [label];
+  };
+  const january = pillars(year, 1);
+  let previous = pillars(year - 1, 12).month;
+  const months = getSolarTermsOfYear(year).filter(t => t.index % 2 === 0).map(term => {
+    const month = term.index / 2 + 1;
+    const after = pillars(year, month).month;
+    const row = { 월: month, 절입: term.name, 한국시각: kst(term.date), 이전: describe(previous), 이후: describe(after) };
+    previous = after;
+    return row;
+  });
+  return { 대상연도: year, 표기: '간지, 일간 기준 천간·지지 십신(명식 있을 때만)',
+    입춘전: describe(january.year), 입춘후: describe(pillars(year, 2).year), 월별: months };
 }

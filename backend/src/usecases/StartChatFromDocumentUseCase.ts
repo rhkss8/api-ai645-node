@@ -81,14 +81,13 @@ export class StartChatFromDocumentUseCase {
       }));
 
     const previousBridge = session.userData?.documentBridge;
-    const sameSaju = document.category === FortuneCategory.SAJU
-      && previousBridge?.sourceDocumentId === document.id && typeof previousBridge.attachedAt === 'string'
+    const sameDocument = previousBridge?.sourceDocumentId === document.id && typeof previousBridge.attachedAt === 'string'
       && Number.isFinite(Date.parse(previousBridge.attachedAt));
     const mergedUserData = {
       ...(session.userData || {}),
       documentBridge: {
         sourceDocumentId: document.id,
-        attachedAt: sameSaju ? previousBridge.attachedAt : new Date().toISOString(),
+        attachedAt: sameDocument ? previousBridge.attachedAt : new Date().toISOString(),
         bridgeVersion: bridgeState.version,
         category: document.category,
         title: document.title,
@@ -100,7 +99,7 @@ export class StartChatFromDocumentUseCase {
     };
 
     const updatedSession = await this.sessionRepository.updateSessionData(session.id, {
-      userInput: session.userInput || chatUserInput,
+      userInput: sameDocument && session.userInput ? session.userInput : chatUserInput,
       userData: mergedUserData,
     });
 

@@ -42,7 +42,7 @@ export class OpenAIService implements IAIService {
             role: 'system',
             content: params.category === 'SAJU'
               ? SAJU_CHAT_SYSTEM
-              : `포포춘 운세 상담을 제공합니다. ${RESPONSE_VOICE} 응답은 반드시 JSON만 출력하며, 허용되는 키는 "message"(한 덩어리 이야기)와 "nextQuestions"(배열) 두 개뿐입니다. summary, points, tips, disclaimer 등 다른 키는 사용하지 마세요.`,
+              : `포포춘 운세 상담을 제공합니다. ${RESPONSE_VOICE} 응답은 반드시 JSON만 출력하며, 허용되는 키는 "message"(읽기 쉬운 본문)와 "nextQuestions"(배열) 두 개뿐입니다. summary, points, tips, disclaimer 등 다른 키는 사용하지 마세요.`,
           },
           {
             role: 'user',
@@ -64,8 +64,8 @@ export class OpenAIService implements IAIService {
         response_format: { type: 'json_object' },
       });
 
-      if (params.category === 'SAJU' && completion.choices[0]?.finish_reason === 'length') {
-        throw new Error('사주 답변이 중간에 잘렸습니다.');
+      if (completion.choices[0]?.finish_reason === 'length') {
+        throw new Error('운세 답변이 중간에 잘렸습니다.');
       }
       const response = completion.choices[0]?.message.content;
       if (!response) {
@@ -137,12 +137,12 @@ export class OpenAIService implements IAIService {
           },
         ],
         temperature: 0.7,
-        max_tokens: 2000,
+        max_tokens: params.category === 'NEW_YEAR' || params.category === 'TOJEONG' ? 10000 : 5000,
         response_format: { type: 'json_object' },
       });
 
-      if (params.category === 'SAJU' && completion.choices[0]?.finish_reason === 'length') {
-        throw new Error('사주 답변이 중간에 잘렸습니다.');
+      if (completion.choices[0]?.finish_reason === 'length') {
+        throw new Error('운세 답변이 중간에 잘렸습니다.');
       }
       const response = completion.choices[0]?.message.content;
       if (!response) {
@@ -159,16 +159,12 @@ export class OpenAIService implements IAIService {
       // chatPrompt가 없으면 기본값 설정
       const chatPrompt = params.category === 'SAJU'
         ? (typeof parsed.chatPrompt === 'string' && parsed.chatPrompt.trim()) || SAJU_CHAT_INVITATION
-        : parsed.chatPrompt ?? '더 자세한 상담을 원하시나요? 홍시를 사용해 채팅으로 이어보세요!';
+        : (typeof parsed.chatPrompt === 'string' && parsed.chatPrompt.trim()) || '이 풀이에서 지금 제 상황에 먼저 적용할 것은 무엇인가요?';
 
       // 날짜 설정 (Asia/Seoul 기준)
-      const now = new Date();
-      const seoulTime = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Seoul' }));
-      const date = params.category === 'SAJU'
-        ? new Date(requestedAt.getTime() + 9 * 3600000).toISOString().slice(0, 10)
-        : params.category === 'DAILY' && params.userData?.dailyTargetDate
+      const date = params.category === 'DAILY' && params.userData?.dailyTargetDate
         ? (parsed.date || params.userData.dailyTargetDate)
-        : seoulTime.toISOString().split('T')[0] as string;
+        : new Date(requestedAt.getTime() + 9 * 3600000).toISOString().slice(0, 10);
 
       const ensured: DocumentResponse = {
         title: parsed.title as string,

@@ -1,3 +1,4 @@
+import { checkReport, reportYear, withCalendarNotes } from '../prompts/reportStructure';
 /**
  * 문서형 운세 UseCase
  */
@@ -52,6 +53,7 @@ export class DocumentFortuneUseCase {
     userInput: string,
     userData?: Record<string, any>,
   ): Promise<{ documentResponse: DocumentResponse; documentId: string }> {
+    const year = reportYear(userInput);
     let documentResponse: DocumentResponse;
     let lastError: Error | null = null;
 
@@ -62,6 +64,7 @@ export class DocumentFortuneUseCase {
         userInput,
         userData,
       );
+      checkReport(category, documentResponse, year);
     } catch (error: any) {
       console.error('[문서 생성] 기본 AI 서비스 실패:', error);
       lastError = error;
@@ -86,6 +89,7 @@ export class DocumentFortuneUseCase {
             userData,
           });
           
+          checkReport(category, documentResponse, year);
           console.log('[문서 생성] OpenAI로 성공적으로 생성됨');
         } catch (openaiError: any) {
           console.error('[문서 생성] OpenAI도 실패:', openaiError);
@@ -102,6 +106,8 @@ export class DocumentFortuneUseCase {
     if (category === FortuneCategory.DAILY) {
       documentResponse = validateDailyDocument(documentResponse, userData?.dailyTargetDate);
     }
+
+    documentResponse = withCalendarNotes(category, documentResponse, year, userData);
 
     // 문서 저장
     const documentId = IdGenerator.generateDocumentResultId();

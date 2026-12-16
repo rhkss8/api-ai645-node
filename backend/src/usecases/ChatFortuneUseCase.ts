@@ -11,7 +11,6 @@ import { FortuneGPTService } from '../services/FortuneGPTService';
 import { IdGenerator } from '../utils/idGenerator';
 import { ChatResponse, FortuneCategory, FortuneErrorCode, isChatResponseV2, SessionMode } from '../types/fortune';
 import { isCategoryMismatch, getSuggestedCategories } from '../utils/categoryDetection';
-import { buildPreviousContextForAI } from '../utils/buildPreviousContextForAI';
 import { CATEGORY_NAMES } from '../data/fortuneProducts';
 import { CustomError } from '../middlewares/errorHandler';
 import { buildMeaninglessChatResponse, isMeaninglessChatInput } from '../utils/chatInputGuard';
@@ -147,7 +146,7 @@ export class ChatFortuneUseCase {
         false,
       );
 
-      await this.logRepository.create(log, session.category === FortuneCategory.SAJU ? requestedAt : undefined);
+      await this.logRepository.create(log, requestedAt);
 
       return {
         response: chatResponse,
@@ -161,31 +160,23 @@ export class ChatFortuneUseCase {
 
     // 이전 대화 맥락 조회 (슬림화: 최근 N턴, message/summary만, 길이 상한)
     const previousLogs = await this.logRepository.findBySessionId(sessionId);
-    const isSaju = session.category === FortuneCategory.SAJU;
-    const bridge = isSaju && session.userData?.documentBridge;
+    const bridge = session.userData?.documentBridge;
+    let previousContext = sajuHistory(previousLogs, bridge ? bridge.attachedAt ?? '' : undefined);
     let userData = session.userData;
     if (bridge) {
       // 세션에 원문을 복사하지 않고 매번 소유권과 만료를 확인한다.
       const document = typeof bridge.sourceDocumentId === 'string'
         ? await this.prisma.documentResult.findFirst({
-            where: { id: bridge.sourceDocumentId, userId, category: FortuneCategory.SAJU, expiresAt: { gt: now } },
+            where: { id: bridge.sourceDocumentId, userId, category: session.category, expiresAt: { gt: now } },
             select: { content: true, title: true },
           })
         : null;
+      if (!document) previousContext = '';
       userData = { documentBridge: {
         title: document?.title,
-        excerpt: document && sajuExcerpt(document.content, userInput),
+        excerpt: document && sajuExcerpt(document.content, userInput, previousContext),
       } };
     }
-    const previousContext = isSaju
-      ? sajuHistory(previousLogs, bridge ? bridge.attachedAt ?? '' : undefined)
-      : previousLogs.length > 0
-      ? buildPreviousContextForAI(previousLogs, {
-          maxTurns: 5,
-          maxChars: 2000,
-          aiOutputSummaryOnly: true,
-        })
-      : undefined;
     const seedContext =
       !bridge && session.userInput && session.userInput.trim() && session.userInput.trim() !== userInput.trim()
         ? [
@@ -195,7 +186,7 @@ export class ChatFortuneUseCase {
         : undefined;
 
     const currentCategoryName = CATEGORY_NAMES[session.category] || session.category;
-    const mismatchContext = categoryMismatch
+    const mismatchContext = !bridge && categoryMismatch
       ? (() => {
           const suggestions = getSuggestedCategories(session.category, 3);
           const suggestedNames = suggestions.map((c) => CATEGORY_NAMES[c] || c);
@@ -247,7 +238,7 @@ export class ChatFortuneUseCase {
       );
     }
 
-    if (isSaju) {
+    {
       // 생성 중 다른 리포트로 전환했다면 뒤늦은 답변을 새 대화에 섞지 않는다.
       const latest = await this.sessionRepository.findById(sessionId);
       const current = latest?.userData?.documentBridge;
@@ -291,7 +282,7 @@ export class ChatFortuneUseCase {
       false,
     );
 
-    await this.logRepository.create(log, session.category === FortuneCategory.SAJU ? requestedAt : undefined);
+    await this.logRepository.create(log, requestedAt);
 
     return {
       response: chatResponse,

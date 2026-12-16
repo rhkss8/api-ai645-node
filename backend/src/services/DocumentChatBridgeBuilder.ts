@@ -35,6 +35,45 @@ function uniqueQuestions(items: string[]): string[] {
   return [...new Set(items.map((item) => item.trim()).filter(Boolean))].slice(0, 5);
 }
 
+const followups: Record<FortuneCategory, string> = {
+  SAJU: '리포트에서 제 강점을 살리려면 지금 무엇부터 바꾸면 될까요?',
+  NEW_YEAR: '직업운과 금전운을 함께 보면 어느 달에 움직이고 언제 지출을 줄일까요?',
+  MONEY: '고정비와 비상금을 고려하면 어디서부터 지출을 줄여야 할까요?',
+  HAND: '손금 사진에서 실제로 보이는 특징과 해석을 구분해 주세요.',
+  FACE: '사진의 각도나 표정에 따라 해석이 달라질 부분은 무엇인가요?',
+  TOJEONG: '월별 흐름에서 중요한 일정과 겹치는 주의 시기를 짚어 주세요.',
+  BREAK_UP: '상대의 경계를 존중하면서 연락을 멈춰야 할 신호가 뭘까요?',
+  CAR_PURCHASE: '월 유지비까지 포함해 지금 구입과 연기를 비교해 주세요.',
+  BUSINESS: '매출이 예상보다 늦어지면 어떤 비용부터 보류할까요?',
+  INVESTMENT: '생활비를 제외하고 감당할 수 있는 손실 한도를 어떻게 정할까요?',
+  LOVE: '부담 없이 마음을 확인할 대화 예시를 알려 주세요.',
+  DREAM: '꿈에서 느낀 감정이 최근 고민과 어떻게 이어지는지 살펴볼까요?',
+  LUCKY_NUMBER: '추천 번호를 재미로만 활용할 기준을 알려 주세요.',
+  MOVING: '이사 비용과 통근 시간을 함께 비교하려면 무엇이 필요할까요?',
+  TRAVEL: '예산과 이동 시간을 고려해 어떤 일정을 줄이면 좋을까요?',
+  COMPATIBILITY: '갈등이 반복될 때 서로 합의할 규칙을 어떻게 정할까요?',
+  TAROT: '카드의 조언을 이번 주에 실천할 행동으로 바꿔 주세요.',
+  CAREER: '지금 직장에 남는 경우와 이직하는 경우의 조건을 비교해 주세요.',
+  LUCKY_DAY: '추천일에 일정이 안 되면 대체 날짜를 어떻게 고를까요?',
+  NAMING: '후보 이름을 발음과 뜻, 실제 사용 편의성으로 비교해 주세요.',
+  DAILY: '오늘 남은 일정에서 가장 먼저 챙길 한 가지는 무엇일까요?',
+};
+
+function reportQuestions(category: FortuneCategory, document: DocumentResponse) {
+  const month = document.summary.match(/(?<!\d)(?:1[0-2]|[1-9])월/)?.[0];
+  const advice = document.advice.find(line => line.trim() && line.length <= 70);
+  const invitation = document.chatPrompt?.trim() || '';
+  const userQuestion = invitation.length <= 100 && /[?？]$/.test(invitation)
+    && !/결제|홍시|이용권|상담을 원|알려주|알려 주|궁금하신|하시겠|어떠세요/.test(invitation);
+  return uniqueQuestions([
+    userQuestion ? invitation : '',
+    followups[category],
+    month ? `${month}에 기회와 위험을 구분할 실제 신호는 무엇인가요?` : '',
+    advice ? `“${advice}”를 제 상황에 적용하려면 무엇부터 확인할까요?` : '',
+    '리포트의 주의사항 중 결정을 보류해야 하는 조건을 알려 주세요.',
+  ]).slice(0, 3);
+}
+
 export class DocumentChatBridgeBuilder {
   build(params: {
     category: FortuneCategory;
@@ -42,24 +81,23 @@ export class DocumentChatBridgeBuilder {
     userData?: Record<string, any>;
     document: DocumentResponse;
   }): DocumentChatBridgeContext {
-    const { category, userInput, document } = params;
+    const { category, document } = params;
     const paragraphs = sliceParagraphs(document.content);
-    const intro = paragraphs[0] || document.summary;
     const detail = paragraphs[1] || document.content;
 
     const topicCards = this.buildTopicCards(category, document, paragraphs);
+    const followupMap = this.buildFollowupMap(category);
     const riskNotes = uniqueQuestions([
       ...document.warnings.map((item) => normalizeText(item, 180)),
       ...topicCards.flatMap((card) => card.watchouts),
     ]).slice(0, 6);
 
     return {
-      anchorSummary: normalizeText(
-        `${document.summary} 사용자는 "${userInput}" 맥락에서 이 문서를 바탕으로 더 구체적인 상담을 기대하고 있다.`,
-        420,
-      ),
+      anchorSummary: normalizeText(document.summary, 420),
       topicCards,
-      followupMap: this.buildFollowupMap(category),
+      followupMap: topicCards.some(card => card.topic === '1월')
+        ? [...followupMap.slice(0, 3), ...topicCards.slice(1).map(card => ({ topic: card.topic, keywords: [card.topic] }))]
+        : followupMap,
       riskNotes: riskNotes.length > 0 ? riskNotes : [normalizeText(detail, 180)],
     };
   }
@@ -78,13 +116,26 @@ export class DocumentChatBridgeBuilder {
         openLoops: [
           '문서에서 가장 강하게 본 흐름이 실제 상황과 어떻게 맞물리는지 추가 확인이 필요하다.',
         ],
-        recommendedQuestions: uniqueQuestions([
-          document.chatPrompt,
-          '지금 제일 먼저 조심해야 할 포인트가 뭐예요?',
-          '이 흐름이 실제로 언제부터 강해지나요?',
-        ]),
+        recommendedQuestions: reportQuestions(category, document),
       },
     ];
+
+    if (category === 'NEW_YEAR' || category === 'TOJEONG') {
+      const months = document.content.split(/\n+(?=[ \t]*\[)/).filter(block => /^\s*\[(?:1[0-2]|[1-9])월\]/.test(block));
+      if (months.length) {
+        return [...baseCards, ...months.map(block => {
+          const topic = block.slice(block.indexOf('[') + 1, block.indexOf(']'));
+          return {
+            topic,
+            summary: normalizeText(block, 220),
+            signals: [normalizeText(block, 240)],
+            watchouts: [],
+            openLoops: [],
+            recommendedQuestions: [`${topic}에 계획을 진행할 조건과 멈출 조건을 비교해 주세요.`],
+          };
+        })];
+      }
+    }
 
     if (category === 'NEW_YEAR') {
       const quarterCards = (['1분기', '2분기', '3분기', '4분기'] as const)

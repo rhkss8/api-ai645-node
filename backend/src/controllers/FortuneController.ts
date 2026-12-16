@@ -1059,21 +1059,11 @@ export class FortuneController {
           return sessionRecord.remainingTime;
         })();
 
-        // 최근 채팅 N개 조회 (초기 가이드 행 제외: userInput !== '' 만)
-        const chats = await prisma.conversationLog.findMany({
-          where: {
-            sessionId: payload.sessionId,
-            userInput: { not: '' },
-          },
-          orderBy: { createdAt: 'desc' },
-          take: 5,
-        });
-        console.log('[결과 조회] DB 조회 완료:', { ms: Date.now() - tDbStart, sessionId: payload.sessionId, chatsCount: chats.length });
-
         const sessionUserData = sessionRecord.userData as Record<string, any> | undefined;
-        const sessionDocumentBridge = sessionUserData?.documentBridge as
+        const storedBridge = sessionUserData?.documentBridge as
           | {
               sourceDocumentId?: string;
+              attachedAt?: string;
               title?: string;
               anchorSummary?: string | null;
               topicCards?: Array<{
@@ -1089,9 +1079,32 @@ export class FortuneController {
             }
           | undefined;
 
+
+        // 문서의 유효기간이 끝나도 세션 JSON에 남은 요약·추천을 다시 노출하지 않는다.
+        const sessionDocumentBridge = storedBridge && typeof storedBridge.sourceDocumentId === 'string'
+          && await prisma.documentResult.findFirst({
+            where: {
+              id: storedBridge.sourceDocumentId, userId: payload.userId,
+              category: sessionRecord.category, expiresAt: { gt: new Date() },
+            },
+            select: { id: true },
+          }) ? storedBridge : undefined;
+        const since = Date.parse(storedBridge?.attachedAt ?? '');
+        // 최근 채팅 N개 조회 (초기 가이드 행 제외: userInput !== '' 만)
+        const chats = storedBridge && !Number.isFinite(since) ? [] : await prisma.conversationLog.findMany({
+          where: {
+            sessionId: payload.sessionId,
+            userInput: { not: '' },
+            ...(storedBridge && { createdAt: { gte: new Date(since) } }),
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+        });
+        console.log('[결과 조회] DB 조회 완료:', { ms: Date.now() - tDbStart, sessionId: payload.sessionId, chatsCount: chats.length });
+
         // ASK+CHAT: 초기 가이드는 DB에서 먼저 조회, 없으면 생성 후 저장
         let initialChatGuide: any = null;
-        if (payload.formType === 'ASK' && sessionRecord.mode === 'CHAT') {
+        if (!storedBridge && payload.formType === 'ASK' && sessionRecord.mode === 'CHAT') {
           const existingInitial = await prisma.conversationLog.findFirst({
             where: { sessionId: payload.sessionId, userInput: '' },
           });
@@ -1336,8 +1349,8 @@ export class FortuneController {
             documentStatus: documentGenerationState,
             lastChats: (() => {
               // 기존 채팅 매핑
-              // DB는 최근 5개를 역순으로 읽는다. 사주 상담은 마지막 원소가 최신 답변이어야 한다.
-              const ordered = sessionRecord.category === FortuneCategory.SAJU ? [...chats].reverse() : chats;
+              // DB는 최근 5개를 역순으로 읽는다. 마지막 원소가 최신 답변이어야 한다.
+              const ordered = [...chats].reverse();
               const mappedChats = ordered.map((chat: any) => {
                 // aiOutput 파싱 (안전하게 처리)
                 let parsedAiOutput: any = null;
@@ -1358,36 +1371,10 @@ export class FortuneController {
                   id: chat.id,
                   sessionId: chat.sessionId,
                   userInput: chat.userInput || '',
-                  aiOutput: (() => {
-                    // aiOutput가 객체이고 summary/message가 있는 경우: nextQuestions를 추가로 붙임(저장된 데이터는 변경하지 않음)
-                    if (parsedAiOutput && typeof parsedAiOutput === 'object') {
-                      const existing = (parsedAiOutput as any).nextQuestions;
-                      if (sessionRecord.category === FortuneCategory.SAJU) {
-                        return { ...parsedAiOutput, nextQuestions: sajuQuickQuestions(existing) };
-                      }
-                      if (Array.isArray(existing) && existing.length > 0) {
-                        return parsedAiOutput;
-                      }
-
-                      const baseText =
-                        typeof (parsedAiOutput as any).message === 'string'
-                          ? (parsedAiOutput as any).message
-                          : typeof (parsedAiOutput as any).summary === 'string'
-                            ? (parsedAiOutput as any).summary
-                            : undefined;
-
-                      if (!baseText) return parsedAiOutput;
-
-                      return {
-                        ...(parsedAiOutput as any),
-                        nextQuestions: generateNextQuestionsByText({
-                          category: sessionRecord.category as FortuneCategory,
-                          text: baseText,
-                        }),
-                      };
-                    }
-                    return parsedAiOutput;
-                  })(),
+                  // 빈 질문 목록도 이번 답변의 의도다. 이전 추천을 되살리지 않는다.
+                  aiOutput: sessionRecord.category === FortuneCategory.SAJU && parsedAiOutput && typeof parsedAiOutput === 'object'
+                    ? { ...parsedAiOutput, nextQuestions: sajuQuickQuestions(parsedAiOutput.nextQuestions) }
+                    : parsedAiOutput,
                   elapsedTime: chat.elapsedTime || 0,
                   isPaid: chat.isPaid || false,
                   createdAt: chat.createdAt,
