@@ -111,7 +111,9 @@ export class GeminiService implements IAIService {
         cleanedResponse = cleanedResponse.replace(/^```\s*/, '').replace(/\s*```$/, '');
       }
 
-      const parsed = JSON.parse(cleanedResponse) as any;
+      // Gemini가 작은따옴표 앞에 JSON에 없는 이스케이프를 간혹 추가한다.
+      // 유효한 이중 역슬래시와 그 외 JSON 문법은 보존한다.
+      const parsed = JSON.parse(cleanedResponse.replace(/\\\\|\\'/g, token => token === "\\'" ? "'" : token));
 
       // 유효성 검증 (프롬프트 버전에 따라 스키마가 다를 수 있음)
       // V2: { message, nextQuestions? }
@@ -119,7 +121,7 @@ export class GeminiService implements IAIService {
         if (!Array.isArray(parsed.nextQuestions)) {
           parsed.nextQuestions = [];
         }
-        return normalizeChatResponseCopy(parsed as ChatResponse, params.category, params.userData, params.userInput);
+        return normalizeChatResponseCopy(parsed as ChatResponse, params.category, params.userData, params.userInput, params.previousContext);
       }
 
       // V1 수신 시 V2로 변환 (프롬프트는 message+nextQuestions만 요구하나, 모델이 구 형식으로 올 경우 한 덩어리로 합침)
@@ -132,7 +134,7 @@ export class GeminiService implements IAIService {
           .join(' ');
         const oneBlock = extra ? `${parsed.summary}\n\n${extra}` : parsed.summary;
         const nextQuestions = Array.isArray(parsed.nextQuestions) ? parsed.nextQuestions : [];
-        return normalizeChatResponseCopy({ message: oneBlock, nextQuestions } as ChatResponse, params.category, params.userData, params.userInput);
+        return normalizeChatResponseCopy({ message: oneBlock, nextQuestions } as ChatResponse, params.category, params.userData, params.userInput, params.previousContext);
       }
 
       throw new Error('Gemini 응답 형식이 올바르지 않습니다. message 또는 summary 필드가 필요합니다.');

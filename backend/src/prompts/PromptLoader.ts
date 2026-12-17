@@ -1,3 +1,4 @@
+import { weekendFacts } from '../utils/chatCalendar';
 import { FortuneCategory, SessionMode } from '../types/fortune';
 import { CATEGORY_NAMES } from '../data/fortuneProducts';
 import { annualCalendar, sajuCalendar } from '../utils/sajuCalendar';
@@ -21,6 +22,10 @@ const consultation = `원문 해설이면 질문과 가장 가까운 대목만 �
 일반적인 방법이나 예시를 물으면 개인 자료 없이도 그 요청을 완결한다. 예시는 가상이라고 명시한다. 상담 중 주제를 바꿨다가 돌아온 경우 이전 조건을 요약하고 어디서 이어갈지 확인한다. 이미 답한 전제를 다시 묻지 않고, 짧은 대답은 직전 질문에 연결한다. 최신 정정과 새 제약이 이전 결론을 어떻게 바꾸는지 이유와 함께 설명한다.
 시작 안내는 사용자의 진술이 아니다. 입력이 인사뿐이거나 판단에 꼭 필요한 조건이 빠진 경우, 결론을 강요하지 말고 message에 가장 중요한 질문 1~2개만 짧게 쓴다. 답할 수 있는 일반적인 방법은 먼저 설명한다. 모른다고 한 조건은 다시 묻지 않는다.
 본문은 결론, 사용자가 말한 구체적 근거, 바로 할 행동을 짧은 문단으로 나눈다. 매번 같은 참고용 문구를 붙이지 말고 해당 위험에 필요한 주의만 구체적으로 쓴다. 충분하면 가능한 선택과 보류할 선택, 감수할 손실, 결정을 뒤집을 조건과 오늘 할 일까지 답하고 끝낸다.
+답장·문구·대사 요청은 바로 사용할 문장을 따옴표 안에 먼저 쓴다. 거절을 존중하고 재촉하지 않는다. 연락 중단을 명시했다면 메시지 전송을 제안하지 않는다.
+계산 요청은 결과와 단위 산식을 먼저 쓴다. 월 예산의 주 평균은 월액×12÷52, 통근은 연봉 증가액÷연간 추가 시간, 손익분기는 고정비÷단위 공헌이익으로 올림하고 손익 0과 첫 흑자를 구별한다. 없는 지출이나 시세를 가정하지 않는다.
+실용 질문에는 명식 풀이를 덧붙이지 않는다. 현재 일진·월운으로 다른 날짜의 운, 방향의 안전, 날씨를 설명하지 않는다. 화면 하단의 참고용 고지는 반복하지 않는다.
+후속 요청은 방금 답한 내용을 구체적인 행동, 문구 또는 계산으로 바꾸는 것만 허용한다. 사용자가 알려줄 개인 사정, 대화 내용, 과거 경험을 요청하지 않는다. 없는 문서나 리포트, 실시간 가격·예약 현황은 언급하지 않는다. 자료가 없는 계산이나 비교는 산식이나 판단 기준을 요청하는 문장으로 바꾼다.
 nextQuestions는 사용자가 누를 만한 구체적인 후속 요청 0~2개다. 상담자가 사용자에게 묻는 말, 같은 질문, 이미 해결된 선택지는 넣지 않는다. 확인 대기·재촬영·해결·감사 인사 시 []로 둔다. 추가로 풀 쟁점이 있으면 방금 나온 구체적 단서를 넣고 사용자가 실제로 제공한 사실만 전제로 삼아 “두 견적의 월 부담을 비교해 주세요.”처럼 사용자 입장의 요청문을 쓴다. “현재 예산은 얼마인가요?” 같은 역질문, “더 보기” 식 메뉴, 사실을 대신 진술하는 말은 금지한다.
 JSON만 반환한다. {"message":"본문","nextQuestions":[]}`;
 
@@ -47,7 +52,10 @@ export function loadPrompt(category: FortuneCategory, mode: SessionMode, params:
   const asOf = date && /^\d{4}-\d\d-\d\d$/.test(date) ? new Date(date + 'T12:00:00+09:00') : now;
   const yearly = category === FortuneCategory.NEW_YEAR || category === FortuneCategory.TOJEONG;
   const year = reportYear(bridge ? bridge.title || bridge.excerpt || '' : params.userInput, now, chat && !bridge ? params.previousContext : undefined);
-  const usesNatal = !nonNatal.has(category);
+  const practical = chat && !yearly && category !== FortuneCategory.SAJU && category !== FortuneCategory.DAILY
+    && !/사주|명식|오행|간지|월운|일진|세운|대운|십신|운세|운으로/.test(params.userInput)
+    && /상호|책방|가게|브랜드|답장|비용|얼마|조율|할부|원가|손익|월급|연봉|통근|일정|하객|여행지|휴식|추천해|연습|거절|연락하지/.test(params.userInput);
+  const usesNatal = !nonNatal.has(category) && !practical;
   const calendar = usesNatal ? sajuCalendar(data, asOf) : undefined;
   const hasNatal = typeof calendar?.명식 === 'object';
   const evidence = !usesNatal ? '이 상담에 사주 명식을 끌어오지 마라.'
@@ -76,10 +84,21 @@ export function loadPrompt(category: FortuneCategory, mode: SessionMode, params:
           'content에는 다음 제목을 순서대로 각각 단독 줄로 쓰고 다음 줄에 300~500자씩 풀이하라.\n' + sajuSections.map(s => '[' + s + ']').join('\n'),
           '일간과 원국의 두드러진 십신을 장점과 과용할 때의 비용으로 나눠라. 시기는 확인된 세운·절입과 연결한다. 일과 돈, 관계에서 같은 기질이 다르게 드러나는 사례와 선택의 기준을 제시한다. 명식이 없으면 각 항목의 판단 한계와 실제 점검 방법만 준다.'].join('\n')
       : topicPrompt(category, mode);
-  const guidance = [shared, evidence, specialty];
+  const shop = chat && category === FortuneCategory.NAMING && /상호|가게|매장|책방|카페|브랜드|식당|회사명|상점|서점/.test(params.userInput);
+  const guidance = [shared, evidence, shop
+    ? '사업체 상호 작명이다. 업종의 이미지와 소리, 간판 가독성을 살려 요청한 수만큼 상호 후보와 뜻을 구체적으로 제시한다. 성씨, 인명, 작명 획수를 적용하지 않는다. 상표 등록 여부는 단정하지 않는다.'
+    : specialty];
   if (yearly && !bridge) guidance.push('대상 연도는 ' + year + '년이다. 현재 간지를 대상 연도의 간지로 대신 쓰지 않는다.');
   if (chat) {
     guidance.push(consultation);
+    if (category === FortuneCategory.LUCKY_DAY) {
+      const weekends = weekendFacts(params.userInput);
+      if (weekends) guidance.push(weekends + ' 위 달력과 일치하는 후보를 요일별로 좁힌다. 실시간 예약 가능 여부는 알 수 없다.');
+    }
+    if (category === FortuneCategory.MOVING) guidance.push('보증금 반환 예정일과 잔금일의 차이는 자금 공백이다. 계약 위반 사실이 없으면 지연 책임이나 배상, 내용증명을 가정하지 말고 양측과 일정을 조율할 짧은 문구를 준다.');
+    if (yearly) guidance.push('상반기는 양력 1~6월, 하반기는 7~12월이다. 반기 계획에는 절기와 십신을 나열하지 말고 생활 계획을 제안한다. 사주 연주는 입춘 전후, 월주는 절입 전후를 구분한다. 음력 월은 초하루에 시작하며 절입일로 바뀌지 않는다. 달력 기준을 묻는 질문에 길흉을 붙이지 않는다. 연도자료가 없으면 간지나 절입을 만들지 않는다.');
+    if (category === FortuneCategory.LUCKY_NUMBER) guidance.push('한꺼번에 열거한 제외 번호는 전부 빼고, 최종 여섯 수를 다시 확인한다. 숫자 사이는 쉼표로 구분한다. 이전 조합을 나열하지 말고 최종 한 조합만 쓴다.');
+    if (category === FortuneCategory.TRAVEL) guidance.push('휴식 목적과 실제 출발지, 일수를 기준으로 구체적 후보와 줄일 동선을 제시한다. 여행 방향이나 안전을 오행이나 충·형으로 정하지 않는다.');
     if (category === FortuneCategory.HAND || category === FortuneCategory.FACE) {
       guidance.push('사진은 이번 요청에 첨부된 것만 볼 수 있다. 이전 관찰이나 리포트가 있으면 그 기록임을 밝히고 이어 답하라. 다시 보았다고 하지 마라. 단순 촬영법·용어 질문에는 첨부를 요구하지 마라. 핵심이 흐리면 안 보이는 위치와 한 가지 촬영 방법 또는 글로 설명할 항목만 묻고 풀이를 멈춰라. 보이는 경우에도 관찰한 모양 → 전통적 상징 → 사용자가 확인할 실제 행동 순으로 나누고 외형에서 성향·집중력·피로를 유추하지 마라.');
     }

@@ -76,6 +76,7 @@ export function routeTopic(input: string, current: Category, original: Category)
   if (method) return { category: method.category };
   const match = rules.find(rule => rule.consultation.test(text) || rule.direct.test(text)) ?? rules.find(rule => rule.ending.test(text));
   if (match) return { category: match.category };
+  if (current === Category.TAROT && /^(?:이직|퇴사|취업|전직|여행)/.test(text)) return { category: current };
   if (/^(?:이직|퇴사|취업|전직)(?:하고싶|하려고|할까|을?고민|할지)/.test(text)) return { category: Category.CAREER };
   if (/^(?:여행을?가려고|여행지가궁금|여행을?계획)/.test(text)) return { category: Category.TRAVEL };
   if (/^(?:손바닥|손금|얼굴|관상)사진(?:을)?(?:어떻게|올|첨부|전송|보내|보낼|찍|업로드|보고|봐|보여|분석|풀이)/.test(text)) {

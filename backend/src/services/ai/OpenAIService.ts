@@ -82,7 +82,7 @@ export class OpenAIService implements IAIService {
         if (!Array.isArray(anyParsed.nextQuestions)) {
           anyParsed.nextQuestions = [];
         }
-        return normalizeChatResponseCopy(anyParsed as ChatResponse, params.category, params.userData, params.userInput);
+        return normalizeChatResponseCopy(anyParsed as ChatResponse, params.category, params.userData, params.userInput, params.previousContext);
       }
 
       // V1 수신 시 V2로 변환 (프롬프트는 message+nextQuestions만 요구하나, 모델이 구 형식으로 올 경우 한 덩어리로 합침)
@@ -98,7 +98,7 @@ export class OpenAIService implements IAIService {
           .join(' ');
         const oneBlock = extra ? `${anyParsed.summary}\n\n${extra}` : anyParsed.summary;
         const nextQuestions = Array.isArray(anyParsed.nextQuestions) ? anyParsed.nextQuestions : [];
-        return normalizeChatResponseCopy({ message: oneBlock, nextQuestions } as ChatResponse, params.category, params.userData, params.userInput);
+        return normalizeChatResponseCopy({ message: oneBlock, nextQuestions } as ChatResponse, params.category, params.userData, params.userInput, params.previousContext);
       }
 
       throw new Error('GPT 응답 형식이 올바르지 않습니다. message 또는 summary 필드가 필요합니다.');
