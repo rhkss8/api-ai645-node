@@ -21,6 +21,17 @@ export function costAdvice(category: string, input: string): string | undefined 
     }
     return '입력한 항목의 월 부담은 ' + won(total) + '입니다.\n\n' + parts.join(' + ') + ' = 월 ' + won(total) + '입니다. 견적에서 빠진 운행비와 일회성 비용은 별도로 확인하세요.';
   }
+  if (category === 'CAREER' && /통근|출퇴근/.test(text) && /총|연간|몇시간/.test(text)
+      && !/분|반시간|시간반|연봉|추가|늘|줄|교통비|원|재택|시간씩더/.test(text)) {
+    const days = /연(?:간)?(\d{1,3})일/.exec(text);
+    const trip = /(편도|왕복)(?:로|가|은|이)?(한|두|\d+)시간/.exec(text);
+    if (days && trip && Number(days[1]) > 0 && Number(days[1]) <= 366
+        && text.match(/\d+|한시간|두시간/g)?.length === 2) {
+      const hours = trip[2] === '한' ? 1 : trip[2] === '두' ? 2 : Number(trip[2]);
+      const daily = trip[1] === '편도' ? hours * 2 : hours;
+      if (daily > 0 && daily <= 24) return '연간 통근 시간은 총 ' + (daily * Number(days[1])) + '시간입니다. 하루 왕복 ' + daily + '시간 × 연 ' + days[1] + '일입니다.';
+    }
+  }
   if (category === 'CAREER' && /연봉/.test(text) && /오르|인상|올라/.test(text) && /통근/.test(text) && /늘|증가/.test(text)) {
     const raise = /연봉(?:이|은)?([\d,]*\d)(만?)원(?:이|씩)?(?:오르|인상|올라)/.exec(text);
     const hours = /하루(?:통근(?:시간)?(?:이|은)?)?(\d+)시간(?:이|씩)?(?:늘|증가)/.exec(text);

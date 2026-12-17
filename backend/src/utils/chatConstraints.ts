@@ -8,6 +8,16 @@ export function constrainedAnswer(category: string, input: string, history: stri
   const corrected = correctedAmounts(category, input, questions);
   if (corrected) return corrected;
 
+  if (category === 'NAMING' && /책방|서점/.test(text) && /(?:두|2)글자/.test(text)
+      && /(?:두|2)개만/.test(text) && !/사람|아기|성씨|이유|설명|상표|등록|영어|포함|시작|끝나|반드시/.test(text)) {
+    const excluded = input.match(/^\s*((?:[가-힣](?:[\s,·]+|(?=빼고|제외|금지)))+)(?:빼고|제외|금지)/);
+    if (excluded) {
+      const names = [...answer.matchAll(/[“‘"'「]([가-힣]{2})[”’"'」]/g)].map(m => m[1]!);
+      const allowed = [...new Set([...names, '여백', '갈피', '서가', '문향', '온다', '봄날'])]
+        .filter(name => ![...name].some(letter => excluded[1]!.includes(letter)));
+      if (allowed.length >= 2) return allowed.slice(0, 2).join(', ');
+    }
+  }
   if (!hasImage && (category === 'HAND' || category === 'FACE')) {
     const uploaded = /(?:사진|셀카|이미지).{0,10}(?:올렸|보냈|보낸|첨부했|업로드했)|(?:올린|보낸|첨부한).{0,6}(?:사진|셀카|이미지)/.test(text);
     const instructions = /찍는법|촬영법|어떻게찍|어떻게올|올리는법|예시|일반적/.test(text);

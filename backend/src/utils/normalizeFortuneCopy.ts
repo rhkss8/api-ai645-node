@@ -115,7 +115,15 @@ export function normalizeChatResponseCopy(response: ChatResponse, category?: str
     }
     if (category === 'CAR_PURCHASE' || category === 'CAREER') answer = costAdvice(category, input) ?? answer;
     if (category) answer = constrainedAnswer(category, input, history, answer, hasImage);
-    const suggestions = category === 'SAJU' || answer === message ? chatSuggestions(answer, response.nextQuestions, category, input) : [];
+    const interview = category === 'SAJU' && !profile?.documentBridge && /면접/.test(input)
+      && /(?:한|1)\s*(?:줄|문장)만/.test(input) && /말할|예시|답변|자기소개|강점|장점/.test(input)
+      && !/위험|자해|협박|폭력|허위|거짓|불법|원문|리포트|한\s*문장만은?\s*아니/.test(input + answer);
+    if (interview) {
+      const quote = /[“‘"「]([^“”‘’"「」.!?\n]{5,220}(?:니다|어요|해요)[.!]?)[”’"」]/.exec(answer);
+      const plain = /^(?:저는|제가|저의|제 강점)[^.!?\n]{3,220}(?:니다|어요|해요)[.!]/.exec(answer);
+      if (quote || plain) answer = quote?.[1] ?? plain![0];
+    }
+    const suggestions = !interview && (category === 'SAJU' || answer === message) ? chatSuggestions(answer, response.nextQuestions, category, input) : [];
     return {
       ...response,
       message: answer,

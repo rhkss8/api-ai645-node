@@ -86,7 +86,7 @@ export function loadPrompt(category: FortuneCategory, mode: SessionMode, params:
       : topicPrompt(category, mode);
   const shop = chat && category === FortuneCategory.NAMING && /상호|가게|매장|책방|카페|브랜드|식당|회사명|상점|서점/.test(params.userInput);
   const guidance = [shared, evidence, shop
-    ? '사업체 상호 작명이다. 업종의 이미지와 소리, 간판 가독성을 살려 요청한 수만큼 상호 후보와 뜻을 구체적으로 제시한다. 성씨, 인명, 작명 획수를 적용하지 않는다. 상표 등록 여부는 단정하지 않는다.'
+    ? '사업체 상호 작명이다. 업종의 이미지와 소리, 간판 가독성을 살려 요청한 수만큼 상호 후보와 뜻을 구체적으로 제시한다. 성씨, 인명, 작명 획수를 적용하지 않는다. 상표 등록 여부는 단정하지 않는다. 후보 개수와 이름별 글자 수를 따로 확인하고 금지한 글자가 들어간 후보는 바꾼다. 이름만 요청하면 각 후보를 따옴표로 감싸고 부연하지 않는다.'
     : specialty];
   if (yearly && !bridge) guidance.push('대상 연도는 ' + year + '년이다. 현재 간지를 대상 연도의 간지로 대신 쓰지 않는다.');
   if (chat) {

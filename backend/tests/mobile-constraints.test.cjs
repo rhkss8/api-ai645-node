@@ -50,6 +50,8 @@ test('Gemini 예시 본문의 따옴표 오류만 복구한다',async()=>{
   g.genAI={getGenerativeModel:()=>({generateContent:async()=>({response:{text:()=>raw}})})};
   const send=()=>g.generateChatResponse({category:'SAJU',userInput:'한 문장 예시'});
   assert.match((await send()).message,/"시작하겠습니다\."/);
+  raw='{"message":"첫 문장. " +\n  "두 번째 문장. " + "끝.","nextQuestions":[]}';
+  assert.equal((await send()).message,'첫 문장. 두 번째 문장. 끝.');
   raw='{"message":"잘린 답변';
   await assert.rejects(send);
 });
@@ -63,4 +65,31 @@ test('이사 첫 질문은 계약 위반을 가정한 모델 출력보다 실제
     assert.match(gap(q+extra),/단정할 수 없습니다/);
   }
   assert.doesNotMatch(gap('잔금 2/30 보증금 2/20 며칠 비어?'),/10일 동안/);
+});
+test('면접 한 문장만 요청하면 예문 뒤 해설과 추천을 붙이지 않는다',()=>{
+  const q='강점을 면접에서 말할 한 문장만. 설명 금지';
+  for(const m of ['예를 들면 “저는 원인을 찾아 해결합니다.” 부연입니다.', '저는 원인을 찾아 해결합니다. 부연입니다.']){
+    const r=answer('SAJU',q,m);
+    assert.equal(r.message,'저는 원인을 찾아 해결합니다.');
+    assert.deepEqual(r.nextQuestions,[]);
+  }
+  assert.match(answer('SAJU',q,'허위 경력은 위험합니다. “저는 원인을 찾아 해결합니다.”').message,/위험/);
+});
+test('책방 작명 글자 제한과 제외 글자를 후보 수와 별개로 검산',()=>{
+  const q='책 글 숲 빼고 책방 두 글자 상호 두 개만';
+  const r=answer('NAMING',q,"'서책방'과 '책방숲'입니다.");
+  assert.match(r.message,/^[가-힣]{2}, [가-힣]{2}$/);
+  assert.doesNotMatch(r.message,/[책글숲]/);
+  assert.equal(answer('NAMING','사람 이름 두 개만','원문').message,'원문');
+});
+test('통근 편도와 왕복을 구분하고 분이 섞이면 보존',()=>{
+  const hours=s=>answer('CAREER','연 200일 통근 '+s+'이면 왕복 총 몇 시간이야?','원문').message;
+  assert.match(hours('편도 한 시간'),/400시간.*왕복 2시간/);
+  assert.match(hours('왕복 1시간'),/200시간.*왕복 1시간/);
+  assert.equal(hours('편도 1시간 30분'),'원문');
+});
+test('번호 모순은 모델이 임의로 한 쪽을 골라도 재확인',()=>{
+  const r=answer('LUCKY_NUMBER','7 포함하고 7 빼줘','불가능하므로 7을 뺀 가상 조합을 제시합니다.');
+  assert.match(r.message,/나누어 알려주세요/);
+  assert.deepEqual(r.nextQuestions,[]);
 });

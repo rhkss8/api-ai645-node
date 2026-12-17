@@ -118,10 +118,12 @@ export class GeminiService implements IAIService {
       try {
         parsed = JSON.parse(json);
       } catch (error) {
-        // 본문 속 인용부호만 복구한다. 잘린 응답이나 필드가 더 있는 객체는 거부한다.
+        // 본문 속 인용부호와 문자열 연결 표기만 복구한다. 잘린 응답이나 필드가 더 있는 객체는 거부한다.
         const parts = /^\s*\{\s*"message"\s*:\s*"([^{}]*)"\s*,\s*"nextQuestions"\s*:\s*(\[[^\]]*\])\s*\}\s*$/s.exec(json);
         if (!parts || /"\s*,\s*"[^"]+"\s*:/.test(parts[1]!)) throw error;
-        const repaired = parts[1]!.replace(/\\.|"/gs, token => token === '"' ? '\\"' : token);
+        // 모델이 문자열을 "..." + "..." 형태로 나눠 쓴 경우에도 코드는 실행하지 않는다.
+        const body = parts[1]!.replace(/\\.|"\s*\+\s*"/gs, token => token.startsWith('"') ? '' : token);
+        const repaired = body.replace(/\\.|"/gs, token => token === '"' ? '\\"' : token);
         parsed = { message: JSON.parse('"' + repaired + '"'), nextQuestions: JSON.parse(parts[2]!) };
       }
 

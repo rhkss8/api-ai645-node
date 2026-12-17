@@ -5,12 +5,7 @@ const validBall = (n: number) => Number.isInteger(n) && n >= 1 && n <= 45;
 export function checkNumberAdvice(input: string, message: string): string {
   const request = input.replace(/\s+/g, '');
   if (!/(?:추천|뽑아|골라|조합|빼|제외|넣어|포함).*(?:줘|주세요|주십시오|부탁|알려줘|알려주세요)|(?:추천|추천해|뽑아|골라|조합|빼|제외|넣어)[.!]*$/.test(request)
-    || /손실|잃|본전|만회|빚|대출|복구|미성년|학생|청소년|(?:^|저는|난|나)(?:고|중)[123]|(?:^|\D)(?:1[0-8]|[0-9])(?:살|세)|왜|어떻게|인가요|확률|하지마|말아/.test(request)
-    || /미성년|청소년|거절|할수없|드릴수없|드리지않|못합니다|불가합니다|어렵|불가능|추천하지|않겠습니다|예시|지난회차/.test(message.replace(/\s+/g, ''))) return message;
-
-  const lists = message.replace(/\*\*/g, '').match(/(?<![\d/])-?\d+(?:(?:\s*[,，·]\s*|[ \t]+)-?\d+){4,}(?![\d/])/g);
-  const [list, second] = lists ?? [];
-  if (!list || second) return message;
+    || /손실|잃|본전|만회|빚|대출|복구|미성년|학생|청소년|(?:^|저는|난|나)(?:고|중)[123]|(?:^|\D)(?:1[0-8]|[0-9])(?:살|세)|왜|어떻게|인가요|확률|하지마|말아/.test(request)) return message;
 
   const include = new Set<number>();
   const exclude = new Set<number>();
@@ -20,6 +15,13 @@ export function checkNumberAdvice(input: string, message: string): string {
       for (const n of group.match(/\d+/g) ?? []) target.add(Number(n));
       return '';
     });
+  if ([...include].some(n => exclude.has(n)) && !/아니고|정정|취소|대신/.test(request)) return clarifyNumbers;
+  if (/미성년|청소년|거절|할수없|드릴수없|드리지않|못합니다|불가합니다|어렵|불가능|추천하지|않겠습니다|예시|지난회차/.test(message.replace(/\s+/g, ''))) return message;
+
+  const lists = message.replace(/\*\*/g, '').match(/(?<![\d/])-?\d+(?:(?:\s*[,，·]\s*|[ \t]+)-?\d+){4,}(?![\d/])/g);
+  const [list, second] = lists ?? [];
+  if (!list || second) return message;
+
   if (/빼|제외|포함|고정|넣|홀수|짝수|끝수|이상|이하|부터|까지|[~〜]|말고/.test(remaining)
     || include.size > 6 || exclude.size > 39 || [...include].some(n => exclude.has(n))
     || [...include, ...exclude].some(n => !validBall(n))) return clarifyNumbers;
