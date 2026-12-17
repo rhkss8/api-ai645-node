@@ -119,7 +119,7 @@ export class GeminiService implements IAIService {
         if (!Array.isArray(parsed.nextQuestions)) {
           parsed.nextQuestions = [];
         }
-        return normalizeChatResponseCopy(parsed as ChatResponse, params.category, params.userData);
+        return normalizeChatResponseCopy(parsed as ChatResponse, params.category, params.userData, params.userInput);
       }
 
       // V1 수신 시 V2로 변환 (프롬프트는 message+nextQuestions만 요구하나, 모델이 구 형식으로 올 경우 한 덩어리로 합침)
@@ -132,7 +132,7 @@ export class GeminiService implements IAIService {
           .join(' ');
         const oneBlock = extra ? `${parsed.summary}\n\n${extra}` : parsed.summary;
         const nextQuestions = Array.isArray(parsed.nextQuestions) ? parsed.nextQuestions : [];
-        return normalizeChatResponseCopy({ message: oneBlock, nextQuestions } as ChatResponse, params.category, params.userData);
+        return normalizeChatResponseCopy({ message: oneBlock, nextQuestions } as ChatResponse, params.category, params.userData, params.userInput);
       }
 
       throw new Error('Gemini 응답 형식이 올바르지 않습니다. message 또는 summary 필드가 필요합니다.');

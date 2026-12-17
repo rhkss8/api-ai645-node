@@ -1,4 +1,5 @@
-import { groundedSajuMessage, sajuQuickQuestions } from './sajuResponse';
+import { chatSuggestions } from './chatSuggestions';
+import { groundedSajuMessage } from './sajuResponse';
 import { ChatResponse, DocumentResponse, isChatResponseV2 } from '../types/fortune';
 
 const PHRASE_REPLACEMENTS: Array<[RegExp, string]> = [
@@ -80,19 +81,15 @@ export function normalizeDocumentResponseCopy(response: DocumentResponse, catego
   return normalized;
 }
 
-export function normalizeChatResponseCopy(response: ChatResponse, category?: string, profile?: Record<string, unknown>): ChatResponse {
+export function normalizeChatResponseCopy(response: ChatResponse, category?: string, profile?: Record<string, unknown>, input?: string): ChatResponse {
   if (isChatResponseV2(response)) {
     const message = normalizeLineCopy(response.message);
     if (!message) throw new Error('운세 상담 답변이 비어 있습니다.');
-    if (category === 'SAJU') {
-      const answer = groundedSajuMessage(message, profile);
-      const suggestions = /[?？]$|알려주세요[.]?$/.test(answer) ? [] : sajuQuickQuestions(response.nextQuestions);
-      return { message: answer, nextQuestions: suggestions.map(normalizeLineCopy) };
-    }
+    const answer = category === 'SAJU' ? groundedSajuMessage(message, profile) : message;
     return {
       ...response,
-      message,
-      nextQuestions: [...new Set((response.nextQuestions || []).filter(item => typeof item === 'string').map(normalizeLineCopy).filter(Boolean))].slice(0, 2),
+      message: answer,
+      nextQuestions: chatSuggestions(answer, response.nextQuestions, category, input),
     };
   }
 
@@ -102,6 +99,6 @@ export function normalizeChatResponseCopy(response: ChatResponse, category?: str
     points: response.points.map((item) => normalizeLineCopy(item)),
     tips: response.tips.map((item) => normalizeLineCopy(item)),
     disclaimer: normalizeLineCopy(response.disclaimer),
-    nextQuestions: [...new Set((response.nextQuestions || []).filter(item => typeof item === 'string').map(normalizeLineCopy).filter(Boolean))].slice(0, 2),
+    nextQuestions: chatSuggestions(response.summary, response.nextQuestions, category, input),
   };
 }

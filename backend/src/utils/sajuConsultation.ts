@@ -5,7 +5,11 @@ import { buildPreviousContextForAI } from './buildPreviousContextForAI';
 export function sajuHistory(logs: ConversationLog[], attachedAt?: string): string {
   const since = attachedAt === undefined ? -Infinity : Date.parse(attachedAt);
   const turns = logs.filter(log => log.userInput && log.createdAt.getTime() >= since);
-  const recent = turns.slice(-5).map(log => buildPreviousContextForAI([log], { maxChars: 850 }));
+  const recent = turns.slice(-5).map(log => {
+    // 긴 답변의 마지막 확인 질문도 보존해야 다음 단답을 해석할 수 있다.
+    const turn = buildPreviousContextForAI([log]);
+    return turn.length <= 850 ? turn : turn.slice(0, 640) + '…' + turn.slice(-209);
+  });
   const older = turns.slice(0, -5);
   // 오래된 정정과 최초 고민을 우선하고 최근 발언을 시간순으로 유지한다.
   const selected = older.filter((log, index) =>

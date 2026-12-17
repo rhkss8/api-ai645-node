@@ -5,7 +5,7 @@ import { canRecheckPayment } from '../utils/paymentRecovery';
 import { Request, Response } from 'express';
 import { asyncHandler } from '../middlewares/errorHandler';
 import { ApiResponse } from '../types/common';
-import { FortuneApiResponse, FortuneCategory, SessionMode, FormType, isChatResponseV2 } from '../types/fortune';
+import { FortuneApiResponse, FortuneCategory, SessionMode, FormType } from '../types/fortune';
 import { CreateFortuneSessionUseCase } from '../usecases/CreateFortuneSessionUseCase';
 import { ChatFortuneUseCase } from '../usecases/ChatFortuneUseCase';
 import { DocumentFortuneUseCase } from '../usecases/DocumentFortuneUseCase';
@@ -24,209 +24,16 @@ import { FortuneProductService } from '../services/FortuneProductService';
 import { ResultTokenService } from '../services/ResultTokenService';
 import { readDailyGrant, assertDailyGenerationAvailable } from '../services/DailyFortuneSessionService';
 import { PaymentService } from '../services/PaymentService';
-import { sajuQuickQuestions } from '../utils/sajuResponse';
+import { chatSuggestions, isUserRequest } from '../utils/chatSuggestions';
 import { FortuneGPTService } from '../services/FortuneGPTService';
-import { INITIAL_CHAT_GUIDES, CATEGORY_NAMES } from '../data/fortuneProducts';
+import { INITIAL_CHAT_GUIDES } from '../data/fortuneProducts';
 import { HongsiUnit, FortuneProductType } from '../types/fortune';
 import { CustomError } from '../middlewares/errorHandler';
-import { IdGenerator } from '../utils/idGenerator';
 import {
   ADMIN_PAYMENT_BYPASS_REMAINING_SECONDS,
   getAdminPaymentBypassUntil,
   isAdminRole,
 } from '../utils/adminPaymentBypass';
-
-function generateNextQuestionsByText(params: {
-  category: FortuneCategory;
-  text?: string;
-}): string[] {
-  const { category, text } = params;
-  const s = (text || '').toLowerCase();
-
-  // 이미지 업로드 기반 카테고리 (ASK에서도 사용)
-  if (category === FortuneCategory.HAND) {
-    return [
-      '손바닥 사진(오른손/왼손) 업로드했어요. 이제 봐주세요.',
-      '왼손이랑 오른손 중 어떤 손이 더 중요해요?',
-      '손금에서 어떤 부분(재물/연애/직장)을 먼저 봐주실래요?',
-      '손바닥을 어떻게 찍어야 잘 나오나요?',
-      '사진이 흐릿하면 다시 찍어야 하나요?',
-    ];
-  }
-
-  if (category === FortuneCategory.FACE) {
-    return [
-      '정면 얼굴 사진 업로드했어요. 이제 봐주세요.',
-      '관상에서 가장 먼저 봐야 하는 부분은 어디인가요?',
-      '제 인상에서 일/재물 흐름은 어떻게 보이나요?',
-      '연애나 인간관계 흐름도 같이 봐주세요.',
-      '사진을 어떻게 찍어야 관상이 잘 보이나요?',
-    ];
-  }
-
-  if (category === FortuneCategory.LUCKY_NUMBER) {
-    return [
-      '이미지 업로드했어요. 로또 번호 추천해 주세요.',
-      '이번 주 로또에 맞춰 1~2세트 추천해 줄 수 있나요?',
-      '숫자 조합을 추천한 이유도 같이 설명해 주세요.',
-      '피해야 할 숫자 조합이 있나요?',
-      '운이 강한 요일/시간대도 알려주세요.',
-    ];
-  }
-
-  switch (category) {
-    case FortuneCategory.BUSINESS: {
-      const hasTiming = s.includes('시기') || s.includes('타이밍') || s.includes('언제');
-      const hasMoney = s.includes('재물') || s.includes('수익') || s.includes('매출') || s.includes('투자') || s.includes('금전');
-      const hasPartner = s.includes('파트너') || s.includes('동업') || s.includes('협업') || s.includes('사람') || s.includes('인맥');
-
-      const base = [
-        '지금 사업에서 가장 큰 리스크(자금/인력/시장)는 무엇인가요?',
-        '앞으로 3개월 내에 꼭 잡아야 할 기회는 무엇일까요?',
-        '확장/독립/전환 중 어떤 선택이 더 유리한가요?',
-        '의사결정을 내릴 “좋은 시기”는 언제로 보이나요?',
-        '사업운을 살리기 위한 현실적인 액션 3가지를 알려주세요.',
-      ];
-      // summary 힌트가 있으면 우선순위만 살짝 조정
-      if (hasMoney) {
-        return [
-          '지금 돈이 새는 구간(지출/투자/운영)부터 잡아야 할까요?',
-          ...base.filter(q => !q.includes('돈이 새는')),
-        ].slice(0, 5);
-      }
-      if (hasPartner) {
-        return [
-          '동업/파트너십을 해도 괜찮을까요? 주의할 점은?',
-          ...base,
-        ].slice(0, 5);
-      }
-      if (hasTiming) {
-        return [
-          '결정/런칭/확장의 타이밍을 구체적으로 잡아주세요.',
-          ...base,
-        ].slice(0, 5);
-      }
-      return base;
-    }
-
-    case FortuneCategory.INVESTMENT:
-      return [
-        '지금은 공격/방어 중 어떤 투자 성향이 유리할까요?',
-        '단기 vs 장기 중 어떤 전략이 맞나요?',
-        '이번 달에 피해야 할 투자 실수는 무엇인가요?',
-        '수익을 키우는 핵심 포인트(정보/타이밍/분산)는 뭐예요?',
-        '투자금 비중(현금/주식/코인 등)을 어떻게 가져가면 좋을까요?',
-      ];
-
-    case FortuneCategory.LOVE:
-      return [
-        '상대의 마음은 지금 어떤 상태로 보이나요?',
-        '관계가 좋아지려면 제가 먼저 바꿔야 할 포인트는?',
-        '연락/만남을 시도하기 좋은 타이밍이 있을까요?',
-        '이 관계를 오래 끌어도 괜찮을까요? 결론이 보이나요?',
-        '연애운을 올리는 현실적인 행동 3가지를 알려주세요.',
-      ];
-
-    case FortuneCategory.BREAK_UP:
-      return [
-        '재회 가능성이 지금 얼마나 되나요?',
-        '연락을 먼저 해야 할까요, 기다려야 할까요?',
-        '재회에 유리한 시기/계기가 있을까요?',
-        '상대가 돌아오게 만드는 대화 방식이 있나요?',
-        '재회가 아니라면 새 인연 운은 언제쯤일까요?',
-      ];
-
-    case FortuneCategory.CAREER:
-      return [
-        '이직 vs 현 직장 유지 중 어떤 선택이 유리할까요?',
-        '승진/평가운이 강한 시기가 언제인가요?',
-        '현재 스트레스/관계 문제를 푸는 방법이 있을까요?',
-        '내 강점이 잘 발휘되는 직무/환경은 어떤 쪽인가요?',
-        '커리어 운을 올리는 액션(자격/프로젝트/인맥) 3가지를 알려주세요.',
-      ];
-
-    case FortuneCategory.MOVING:
-      return [
-        '이사하기 좋은 시기(월/주)는 언제인가요?',
-        '현재 집을 유지하는 게 나을까요, 옮기는 게 나을까요?',
-        '방향/지역 선택에서 유리한 포인트가 있나요?',
-        '이사 후 금전/직장/건강 운 흐름이 어떻게 바뀌나요?',
-        '계약/이사 준비 시 주의할 점이 있을까요?',
-      ];
-
-    case FortuneCategory.TRAVEL:
-      return [
-        '여행을 가기 좋은 시기와 피해야 할 시기가 있나요?',
-        '여행 방향(동/서/남/북) 중 유리한 쪽이 있나요?',
-        '여행에서 얻을 수 있는 기회(인연/일/휴식)는 무엇일까요?',
-        '이번 여행에서 조심해야 할 리스크가 있나요?',
-        '혼자 vs 동행 중 어떤 형태가 더 좋나요?',
-      ];
-
-    case FortuneCategory.COMPATIBILITY:
-      return [
-        '두 사람의 잘 맞는 점과 충돌 포인트는 무엇인가요?',
-        '궁합이 좋아지려면 어떤 대화/규칙이 필요할까요?',
-        '장기적으로 결혼/동거로 이어질 가능성은?',
-        '갈등이 생길 때 가장 피해야 할 행동은?',
-        '관계가 좋아지는 시기가 따로 있나요?',
-      ];
-
-    case FortuneCategory.TAROT:
-      return [
-        '제가 지금 가장 중요하게 봐야 할 메시지는 무엇인가요?',
-        '선택지 A/B 중 어떤 쪽이 더 유리한가요?',
-        '이 일이 진행되면 1~3개월 뒤 흐름은 어떻게 되나요?',
-        '제가 놓치고 있는 변수(사람/돈/타이밍)가 있나요?',
-        '불안 요소를 줄이기 위한 행동을 알려주세요.',
-      ];
-
-    case FortuneCategory.DREAM:
-      return [
-        '꿈에서 가장 강하게 남은 장면/상징은 무엇이었나요?',
-        '그 꿈을 꾸면서 느낀 감정(불안/기쁨 등)은 어땠나요?',
-        '최근에 현실에서 스트레스/고민이 있었나요?',
-        '꿈이 경고인지, 기회 신호인지 구분해 주세요.',
-        '이 꿈 이후에 조심하면 좋은 행동/선택이 있을까요?',
-      ];
-
-    case FortuneCategory.CAR_PURCHASE:
-      return [
-        '지금 차를 사는 게 유리한 시기인가요?',
-        '신차 vs 중고차 중 어떤 선택이 더 맞나요?',
-        '예산/할부/보험에서 조심할 점이 있나요?',
-        '차를 바꾸면 생활/일 운이 어떻게 바뀌나요?',
-        '구매 전 체크해야 할 “결정 포인트” 3가지를 알려주세요.',
-      ];
-
-    case FortuneCategory.LUCKY_DAY:
-      return [
-        '제가 원하는 일(계약/오픈/고백 등)에 가장 좋은 날짜를 추천해 주세요.',
-        '피해야 할 날/시간대도 같이 알려주세요.',
-        '좋은 날을 고르는 기준이 무엇인가요?',
-        '제게 특히 운이 붙는 요일/시간이 있나요?',
-        '그 날에 하면 좋은 행동/의식이 있을까요?',
-      ];
-
-    case FortuneCategory.NAMING:
-      return [
-        '원하는 이름 느낌(부드러움/강인함/지적 등)이 있나요?',
-        '피해야 할 발음/한자가 있나요?',
-        '이름이 운세(직장/재물/인간관계)에 미치는 포인트는?',
-        '후보 이름 2~3개가 있는데 비교해 줄 수 있나요?',
-        '이름 외에 함께 보면 좋은 요소(개명 시기 등)가 있나요?',
-      ];
-
-    default:
-      return [
-        '제가 지금 가장 집중해야 할 운세 포인트는 무엇인가요?',
-        '좋은 흐름을 더 키우려면 어떤 행동이 필요할까요?',
-        '조심해야 할 리스크/실수는 무엇인가요?',
-        '시기적으로 유리한 타이밍이 언제인가요?',
-        '한 문장으로 핵심 조언을 정리해 주세요.',
-      ];
-  }
-}
 
 export class FortuneController {
   constructor(
@@ -1102,155 +909,6 @@ export class FortuneController {
         });
         console.log('[결과 조회] DB 조회 완료:', { ms: Date.now() - tDbStart, sessionId: payload.sessionId, chatsCount: chats.length });
 
-        // ASK+CHAT: 초기 가이드는 DB에서 먼저 조회, 없으면 생성 후 저장
-        let initialChatGuide: any = null;
-        if (!storedBridge && payload.formType === 'ASK' && sessionRecord.mode === 'CHAT') {
-          const existingInitial = await prisma.conversationLog.findFirst({
-            where: { sessionId: payload.sessionId, userInput: '' },
-          });
-          if (existingInitial) {
-            let parsed: any = null;
-            try {
-              parsed = typeof existingInitial.aiOutput === 'string'
-                ? JSON.parse(existingInitial.aiOutput)
-                : existingInitial.aiOutput;
-            } catch {
-              parsed = { message: String(existingInitial.aiOutput) };
-            }
-            initialChatGuide = {
-              id: 'initial_guide',
-              sessionId: payload.sessionId,
-              userInput: '',
-              aiOutput: parsed,
-              elapsedTime: existingInitial.elapsedTime ?? 0,
-              isPaid: existingInitial.isPaid ?? false,
-              createdAt: existingInitial.createdAt,
-            };
-          } else if (chats.length === 0) {
-            const guide = INITIAL_CHAT_GUIDES[sessionRecord.category as FortuneCategory];
-            if (guide) {
-              try {
-                if (guide.type === 'AI_GENERATED') {
-                // 사주 정보 기반으로 AI가 초기 메시지 생성 (외부 API 호출 → 대부분 지연 원인)
-                const userData = sessionRecord.userData as Record<string, any> | undefined;
-                const categoryName = CATEGORY_NAMES[sessionRecord.category as FortuneCategory];
-                
-                const tAiStart = Date.now();
-                // 초기 인사말 생성 (userInput은 빈 문자열, userData 기반으로 생성)
-                const aiResponse = await this.gptService.generateChatResponse(
-                  sessionRecord.category as FortuneCategory,
-                  guide.prompt || `${categoryName} 상담을 시작하겠습니다. 어떤 도움이 필요하신가요?`,
-                  undefined,
-                  userData,
-                );
-                console.log('[결과 조회] 초기 가이드 AI 생성 완료:', { ms: Date.now() - tAiStart, category: sessionRecord.category });
-
-                const ensured = (() => {
-                  // AI가 nextQuestions를 내려주는 것이 정상 흐름
-                  if (aiResponse && typeof aiResponse === 'object') {
-                    const existing = (aiResponse as any).nextQuestions;
-                    if (Array.isArray(existing) && existing.length > 0) {
-                      return aiResponse;
-                    }
-                    const baseText = isChatResponseV2(aiResponse as any)
-                      ? (aiResponse as any).message
-                      : (aiResponse as any).summary;
-                    return {
-                      ...(aiResponse as any),
-                      nextQuestions: generateNextQuestionsByText({
-                        category: sessionRecord.category as FortuneCategory,
-                        text: baseText,
-                      }),
-                    };
-                  }
-                  return aiResponse;
-                })();
-
-                initialChatGuide = {
-                  id: 'initial_guide',
-                  sessionId: payload.sessionId,
-                  userInput: '',
-                  aiOutput: ensured,
-                  elapsedTime: 0,
-                  isPaid: false,
-                  createdAt: sessionRecord.createdAt,
-                };
-                await prisma.conversationLog.create({
-                  data: {
-                    id: IdGenerator.generateConversationLogId(),
-                    sessionId: payload.sessionId,
-                    userInput: '',
-                    aiOutput: JSON.stringify(ensured),
-                    elapsedTime: 0,
-                    isPaid: false,
-                  },
-                });
-              } else if (guide.type === 'STATIC' && guide.content) {
-                // 단순 안내 문구
-                const nextQuestions = generateNextQuestionsByText({
-                  category: sessionRecord.category as FortuneCategory,
-                  text: guide.content,
-                });
-                const staticOutput = {
-                  message: guide.content,
-                  nextQuestions,
-                };
-                initialChatGuide = {
-                  id: 'initial_guide',
-                  sessionId: payload.sessionId,
-                  userInput: '',
-                  aiOutput: staticOutput,
-                  elapsedTime: 0,
-                  isPaid: false,
-                  createdAt: sessionRecord.createdAt,
-                };
-                await prisma.conversationLog.create({
-                  data: {
-                    id: IdGenerator.generateConversationLogId(),
-                    sessionId: payload.sessionId,
-                    userInput: '',
-                    aiOutput: JSON.stringify(staticOutput),
-                    elapsedTime: 0,
-                    isPaid: false,
-                  },
-                });
-              }
-              } catch (error) {
-              console.error('[결과 조회] 초기 채팅 가이드 생성 실패:', error);
-              // 초기 가이드는 채팅 유도에 필수이므로, 최종 실패 시 에러 응답 반환
-              const status = Number((error as any)?.status || (error as any)?.cause?.status);
-              if (status === 429) {
-                res.status(429).json({
-                  success: false,
-                  error: 'AI_QUOTA_EXCEEDED',
-                  message: '현재 상담 요청이 많습니다. 잠시 후 다시 시도해주세요.',
-                  timestamp: new Date().toISOString(),
-                });
-                return;
-              }
-
-              if (status === 503) {
-                res.status(503).json({
-                  success: false,
-                  error: 'AI_SERVICE_UNAVAILABLE',
-                  message: '현재 상담 요청이 많습니다. 잠시 후 다시 시도해주세요.',
-                  timestamp: new Date().toISOString(),
-                });
-                return;
-              }
-
-              res.status(500).json({
-                success: false,
-                error: 'AI_GENERATION_FAILED',
-                message: '운세 응답 생성에 실패했습니다. 잠시 후 다시 시도해주세요.',
-                timestamp: new Date().toISOString(),
-              });
-              return;
-            }
-            }
-          }
-        }
-
         // Documents are read by explicit server-owned links; GET never starts AI generation.
         let document: any = null;
         let documentPending = false;
@@ -1319,7 +977,11 @@ export class FortuneController {
                       title: sessionDocumentBridge.title,
                       anchorSummary: sessionDocumentBridge.anchorSummary ?? null,
                       topicCards: Array.isArray(sessionDocumentBridge.topicCards)
-                        ? sessionDocumentBridge.topicCards
+                        ? sessionDocumentBridge.topicCards.map(card => ({
+                            ...card,
+                            recommendedQuestions: Array.isArray(card.recommendedQuestions)
+                              ? card.recommendedQuestions.filter(isUserRequest) : [],
+                          }))
                         : [],
                       followupMap: Array.isArray(sessionDocumentBridge.followupMap)
                         ? sessionDocumentBridge.followupMap
@@ -1372,8 +1034,8 @@ export class FortuneController {
                   sessionId: chat.sessionId,
                   userInput: chat.userInput || '',
                   // 빈 질문 목록도 이번 답변의 의도다. 이전 추천을 되살리지 않는다.
-                  aiOutput: sessionRecord.category === FortuneCategory.SAJU && parsedAiOutput && typeof parsedAiOutput === 'object'
-                    ? { ...parsedAiOutput, nextQuestions: sajuQuickQuestions(parsedAiOutput.nextQuestions) }
+                  aiOutput: parsedAiOutput && typeof parsedAiOutput === 'object'
+                    ? { ...parsedAiOutput, nextQuestions: chatSuggestions(parsedAiOutput.message ?? parsedAiOutput.summary, parsedAiOutput.nextQuestions, sessionRecord.category, chat.userInput) }
                     : parsedAiOutput,
                   elapsedTime: chat.elapsedTime || 0,
                   isPaid: chat.isPaid || false,
@@ -1381,30 +1043,14 @@ export class FortuneController {
                 };
               });
 
-              // 초기 가이드가 있으면 맨 앞에 추가 (nextQuestions는 카테고리/메시지 기반으로 항상 재생성)
-              if (initialChatGuide) {
-                const guideOutput = initialChatGuide.aiOutput;
-                const baseText =
-                  guideOutput && typeof (guideOutput as any).message === 'string'
-                    ? (guideOutput as any).message
-                    : guideOutput && typeof (guideOutput as any).summary === 'string'
-                      ? (guideOutput as any).summary
-                      : undefined;
-                const normalizedGuide = {
-                  ...initialChatGuide,
-                  aiOutput: baseText
-                    ? {
-                        ...(typeof guideOutput === 'object' && guideOutput !== null ? guideOutput : {}),
-                        nextQuestions: generateNextQuestionsByText({
-                          category: sessionRecord.category as FortuneCategory,
-                          text: baseText,
-                        }),
-                      }
-                    : initialChatGuide.aiOutput,
-                };
-                return [normalizedGuide, ...mappedChats];
+              if (!storedBridge && !mappedChats.length && sessionRecord.mode === 'CHAT') {
+                const message = INITIAL_CHAT_GUIDES[sessionRecord.category as FortuneCategory];
+                if (message) return [{
+                  id: 'initial_guide', sessionId: payload.sessionId, userInput: '',
+                  aiOutput: { message, nextQuestions: [] }, elapsedTime: 0,
+                  isPaid: false, createdAt: sessionRecord.createdAt,
+                }];
               }
-
               return mappedChats;
             })(),
             cta: {
@@ -1427,7 +1073,7 @@ export class FortuneController {
           timestamp: new Date().toISOString(),
         };
 
-        console.log('[결과 조회] 전체 완료:', { totalMs: Date.now() - tStart, sessionId: payload.sessionId, hasInitialGuide: !!initialChatGuide });
+        console.log('[결과 조회] 전체 완료:', { totalMs: Date.now() - tStart, sessionId: payload.sessionId });
         res.status(200).json(response);
       } catch (error: any) {
         console.error('[결과 조회] 토큰 검증 실패:', {

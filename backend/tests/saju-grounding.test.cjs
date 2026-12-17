@@ -67,7 +67,7 @@ for (const vendor of ['Gemini', 'OpenAI']) {
     assert.deepEqual(answer.nextQuestions, []);
   });
 
-  test(vendor + ' 생시 미상의 삼주 해석과 타 상품 응답을 보존한다', async () => {
+  test(vendor + ' 생시 미상의 삼주 해석과 타 상품 본문은 보존하고 역질문은 제외한다', async () => {
     const message = '병인일주인 당신은 전문성을 추구하는 기질이 있습니다.';
     const answer = await replay(vendor, { message, nextQuestions: [] }, {
       userInput: '직업 성향이 궁금합니다.',
@@ -75,7 +75,7 @@ for (const vendor of ['Gemini', 'OpenAI']) {
     });
     assert.equal(answer.message, message);
     const career = { message: unfounded, nextQuestions: [askCustomer] };
-    assert.deepEqual(await replay(vendor, career, { category: 'CAREER', userInput: '이직하면 어떨까요?' }), career);
+    assert.deepEqual(await replay(vendor, career, { category: 'CAREER', userInput: '이직하면 어떨까요?' }), { ...career, nextQuestions: [] });
   });
 }
 

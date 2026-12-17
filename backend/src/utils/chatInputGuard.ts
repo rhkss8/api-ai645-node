@@ -25,10 +25,6 @@ export function isMeaninglessChatInput(raw: string): boolean {
 export function buildMeaninglessChatResponse() {
   return {
     message: '질문을 이해하지 못했어요. 궁금한 내용을 조금 더 구체적으로 적어주세요.',
-    nextQuestions: [
-      '이번 달 흐름을 더 자세히 알려줘',
-      '가장 조심해야 할 시기를 알려줘',
-      '인간관계에서 특히 주의할 점이 뭐야?',
-    ],
+    nextQuestions: [],
   };
 }

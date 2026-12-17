@@ -8,7 +8,8 @@ function load(file, deps) {
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src', file), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText, { module, exports: module.exports, require: name => {
-    if (name === '../utils/sajuResponse') return load('utils/sajuResponse.ts', { './sajuCalendar': load('utils/sajuCalendar.ts', { manseryeok: require('manseryeok') }) });
+    if (name === '../utils/chatSuggestions') return load('utils/chatSuggestions.ts', {});
+    if (name === './sajuResponse' || name === '../utils/sajuResponse') return load('utils/sajuResponse.ts', { './sajuCalendar': load('utils/sajuCalendar.ts', { manseryeok: require('manseryeok') }) });
     if (name === '../utils/paymentRecovery') return recovery;
     if (name === '../utils/paymentHistoryClassification') return classification;
     if (!(name in deps)) throw Error(`Unmocked dependency ${name}`);

@@ -134,7 +134,10 @@ export class ChatFortuneUseCase {
 
     const startTime = Date.now();
 
-    if (isMeaninglessChatInput(userInput)) {
+    // 사진만 보낸 턴도 재진입 시 빈 가이드 행으로 제외되지 않도록 한다.
+    if (image && !userInput.trim()) userInput = session.category === FortuneCategory.HAND
+      ? '첨부한 손바닥 사진을 봐주세요.' : '첨부한 얼굴 사진을 봐주세요.';
+    if (!image && isMeaninglessChatInput(userInput)) {
       const chatResponse = buildMeaninglessChatResponse();
       const logId = IdGenerator.generateConversationLogId();
       const log = ConversationLog.create(

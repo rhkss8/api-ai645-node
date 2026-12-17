@@ -72,6 +72,7 @@ export class GetChatSessionsUseCase {
       take: limit,
       include: {
         conversationLogs: {
+          where: { userInput: { not: '' } },
           orderBy: { createdAt: 'desc' },
           take: 1,
           select: {
@@ -82,7 +83,7 @@ export class GetChatSessionsUseCase {
         },
         _count: {
           select: {
-            conversationLogs: true,
+            conversationLogs: { where: { userInput: { not: '' } } },
           },
         },
       },
@@ -93,7 +94,6 @@ export class GetChatSessionsUseCase {
       const preview =
         (latestLog?.userInput && latestLog.userInput.trim()) ||
         getLastMessagePreview(latestLog?.aiOutput) ||
-        session.userInput ||
         null;
 
       return {

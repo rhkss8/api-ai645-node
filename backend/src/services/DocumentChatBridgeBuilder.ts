@@ -1,3 +1,4 @@
+import { isUserRequest } from '../utils/chatSuggestions';
 import {
   DocumentChatBridgeContext,
   DocumentChatFollowupRule,
@@ -39,15 +40,15 @@ const followups: Record<FortuneCategory, string> = {
   SAJU: '리포트에서 제 강점을 살리려면 지금 무엇부터 바꾸면 될까요?',
   NEW_YEAR: '직업운과 금전운을 함께 보면 어느 달에 움직이고 언제 지출을 줄일까요?',
   MONEY: '고정비와 비상금을 고려하면 어디서부터 지출을 줄여야 할까요?',
-  HAND: '손금 사진에서 실제로 보이는 특징과 해석을 구분해 주세요.',
-  FACE: '사진의 각도나 표정에 따라 해석이 달라질 부분은 무엇인가요?',
+  HAND: '리포트에 적힌 손금의 특징과 전통적인 해석을 구분해 주세요.',
+  FACE: '리포트의 인상 풀이를 첫인사에 적용할 예시를 알려 주세요.',
   TOJEONG: '월별 흐름에서 중요한 일정과 겹치는 주의 시기를 짚어 주세요.',
   BREAK_UP: '상대의 경계를 존중하면서 연락을 멈춰야 할 신호가 뭘까요?',
   CAR_PURCHASE: '월 유지비까지 포함해 지금 구입과 연기를 비교해 주세요.',
   BUSINESS: '매출이 예상보다 늦어지면 어떤 비용부터 보류할까요?',
   INVESTMENT: '생활비를 제외하고 감당할 수 있는 손실 한도를 어떻게 정할까요?',
   LOVE: '부담 없이 마음을 확인할 대화 예시를 알려 주세요.',
-  DREAM: '꿈에서 느낀 감정이 최근 고민과 어떻게 이어지는지 살펴볼까요?',
+  DREAM: '꿈에서 느낀 감정을 일상에서 점검할 방법을 알려 주세요.',
   LUCKY_NUMBER: '추천 번호를 재미로만 활용할 기준을 알려 주세요.',
   MOVING: '이사 비용과 통근 시간을 함께 비교하려면 무엇이 필요할까요?',
   TRAVEL: '예산과 이동 시간을 고려해 어떤 일정을 줄이면 좋을까요?',
@@ -63,8 +64,7 @@ function reportQuestions(category: FortuneCategory, document: DocumentResponse) 
   const month = document.summary.match(/(?<!\d)(?:1[0-2]|[1-9])월/)?.[0];
   const advice = document.advice.find(line => line.trim() && line.length <= 70);
   const invitation = document.chatPrompt?.trim() || '';
-  const userQuestion = invitation.length <= 100 && /[?？]$/.test(invitation)
-    && !/결제|홍시|이용권|상담을 원|알려주|알려 주|궁금하신|하시겠|어떠세요/.test(invitation);
+  const userQuestion = isUserRequest(invitation);
   return uniqueQuestions([
     userQuestion ? invitation : '',
     followups[category],

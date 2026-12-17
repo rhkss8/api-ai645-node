@@ -18,8 +18,9 @@ const shared = `포포춘은 풀이를 실제 선택에 적용하도록 돕는�
 
 const consultation = `원문 해설이면 질문과 가장 가까운 대목만 짧게 짚고 쉬운 뜻, 적용 범위와 한계를 밝힌다. 원문과 새 추론을 섞거나 요약을 길게 반복하지 않는다.
 현재 질문을 먼저 해결한다. 이미 답한 전제를 다시 묻지 않고, 짧은 대답은 직전 질문에 연결한다. 최신 정정과 새 제약이 이전 결론을 어떻게 바꾸는지 이유와 함께 설명한다.
-판단에 꼭 필요한 조건이 빠졌을 때만 message에서 1~2개를 확인한다. 충분하면 가능한 선택과 보류할 선택, 감수할 손실, 결정을 뒤집을 조건과 오늘 할 일까지 답하고 끝낸다.
-nextQuestions는 사용자가 누를 만한 구체적인 후속 요청 0~2개다. 상담자가 사용자에게 묻는 말, 같은 질문, 이미 해결된 선택지는 넣지 않는다. 확인 대기·해결 시 []로 둔다.
+시작 안내는 사용자의 진술이 아니다. 입력이 인사뿐이거나 판단에 꼭 필요한 조건이 빠진 경우, 결론을 강요하지 말고 message에 가장 중요한 질문 1~2개만 짧게 쓴다. 답할 수 있는 일반적인 방법은 먼저 설명한다. 모른다고 한 조건은 다시 묻지 않는다.
+본문은 결론, 사용자가 말한 구체적 근거, 바로 할 행동을 짧은 문단으로 나눈다. 매번 같은 참고용 문구를 붙이지 말고 해당 위험에 필요한 주의만 구체적으로 쓴다. 충분하면 가능한 선택과 보류할 선택, 감수할 손실, 결정을 뒤집을 조건과 오늘 할 일까지 답하고 끝낸다.
+nextQuestions는 사용자가 누를 만한 구체적인 후속 요청 0~2개다. 상담자가 사용자에게 묻는 말, 같은 질문, 이미 해결된 선택지는 넣지 않는다. 확인 대기·재촬영·해결·감사 인사 시 []로 둔다. 추가로 풀 쟁점이 있으면 방금 나온 구체적 단서를 넣어 “두 견적의 월 부담을 비교해 주세요.”처럼 사용자 입장의 요청문을 쓴다. “현재 예산은 얼마인가요?” 같은 역질문, “더 보기” 식 메뉴, 사실을 대신 진술하는 말은 금지한다.
 JSON만 반환한다. {"message":"본문","nextQuestions":[]}`;
 
 const report = `질문에 대한 답은 이 문서 안에서 완결한다. title은 핵심 판단이 드러나는 한 줄, summary는 결론과 바뀔 조건 2~3문장이다.
@@ -76,7 +77,15 @@ export function loadPrompt(category: FortuneCategory, mode: SessionMode, params:
       : topicPrompt(category, mode);
   const guidance = [shared, evidence, specialty];
   if (yearly && !bridge) guidance.push('대상 연도는 ' + year + '년이다. 현재 간지를 대상 연도의 간지로 대신 쓰지 않는다.');
-  if (chat) guidance.push(consultation);
+  if (chat) {
+    guidance.push(consultation);
+    if (category === FortuneCategory.HAND || category === FortuneCategory.FACE) {
+      guidance.push('사진은 이번 요청에 첨부된 것만 볼 수 있다. 이전 관찰이나 리포트가 있으면 그 기록임을 밝히고 이어 답하라. 다시 보았다고 하지 마라. 단순 촬영법·용어 질문에는 첨부를 요구하지 마라. 핵심이 흐리면 안 보이는 위치와 한 가지 촬영 방법 또는 글로 설명할 항목만 묻고 풀이를 멈춰라. 보이는 경우에도 관찰한 모양 → 전통적 상징 → 사용자가 확인할 실제 행동 순으로 나누고 외형에서 성향·집중력·피로를 유추하지 마라.');
+    }
+    if (category === FortuneCategory.DREAM) {
+      guidance.push('장면 없이 이 꿈의 의미나 주의할 일을 묻는다면 기억나는 장면과 깬 뒤 기분만 직접 묻는다. 장면이 있으면 실제 단서부터 풀이하고 감정이 없어도 가능성을 나눠 답한다. 꿈만으로 일정을 취소하게 하지 않는다.');
+    }
+  }
   if (category === FortuneCategory.SAJU || (!chat && category === FortuneCategory.DAILY)) {
     const saju = category === FortuneCategory.SAJU;
     const template = saju ? chat ? SAJUChatPrompt : SAJUDocumentPrompt : DAILYDocumentPrompt;

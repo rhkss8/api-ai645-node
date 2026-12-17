@@ -196,99 +196,27 @@ export const CHAT_PRODUCT_NAMES: Partial<Record<FortuneCategory, string[]>> = {
   // 기타 카테고리는 기본 카테고리명 사용
 };
 
-/**
- * ASK 카테고리별 초기 채팅 가이드 설정
- * 채팅 운세 시작 시 기본 채팅 문구를 보여주기 위한 설정
- *
- * 타입:
- * - 'AI_GENERATED': 사주 정보 기반 + category로 AI를 통해 답변 생성
- * - 'STATIC': 단순 안내 문구 (직접 문구 사용)
- */
-export type InitialChatGuideType = 'AI_GENERATED' | 'STATIC';
-
-export interface InitialChatGuide {
-  type: InitialChatGuideType;
-  content?: string; // STATIC 타입일 때 사용할 문구
-  prompt?: string; // AI_GENERATED 타입일 때 사용할 프롬프트 (선택사항, 없으면 기본 프롬프트 사용)
-}
-
-export const INITIAL_CHAT_GUIDES: Record<FortuneCategory, InitialChatGuide | null> = {
-  // TRADITIONAL - ASK가 아니므로 null
-  [FortuneCategory.SAJU]: null,
-  [FortuneCategory.NEW_YEAR]: null,
-  [FortuneCategory.MONEY]: null,
-  // 손금은 이미지 업로드 기반(ASK에서도 사용 가능하도록 가이드 제공)
-  [FortuneCategory.HAND]: {
-    type: 'STATIC',
-    content:
-      '손금 운세는 손바닥 사진이 필요해요. 손바닥(양손 가능)을 밝은 곳에서 선명하게 찍어서 이미지를 업로드해 주세요.',
-  },
-  [FortuneCategory.FACE]: {
-    type: 'STATIC',
-    content:
-      '관상 운세는 얼굴 사진이 필요해요. 정면 얼굴이 잘 보이도록 밝은 곳에서 선명하게 찍어서 이미지를 업로드해 주세요.',
-  },
-  [FortuneCategory.TOJEONG]: null,
-
-  // ASK 카테고리
-  [FortuneCategory.BREAK_UP]: {
-    type: 'AI_GENERATED',
-    // 사주 정보 기반으로 AI가 생성
-  },
-  [FortuneCategory.CAR_PURCHASE]: {
-    type: 'AI_GENERATED',
-    // 사주 정보 기반으로 AI가 생성
-  },
-  [FortuneCategory.BUSINESS]: {
-    type: 'AI_GENERATED',
-    // 사주 정보 기반으로 AI가 생성
-  },
-  [FortuneCategory.INVESTMENT]: {
-    type: 'AI_GENERATED',
-    // 사주 정보 기반으로 AI가 생성
-  },
-  [FortuneCategory.LOVE]: {
-    type: 'AI_GENERATED',
-    // 사주 정보 기반으로 AI가 생성
-  },
-  [FortuneCategory.DREAM]: {
-    type: 'STATIC',
-    content: '어떤 꿈을 꾸셨나요? 상세한 내용과 꿈에 대한 감정을 알려주세요.',
-  },
-  [FortuneCategory.LUCKY_NUMBER]: {
-    type: 'STATIC',
-    content:
-      '로또 번호 추천은 이미지가 필요해요. (예: 손바닥/메모/상징 이미지 등) 이미지를 업로드해 주시면 그 흐름에 맞춰 번호를 추천해 드릴게요.',
-  },
-  [FortuneCategory.MOVING]: {
-    type: 'AI_GENERATED',
-    // 사주 정보 기반으로 AI가 생성
-  },
-  [FortuneCategory.TRAVEL]: {
-    type: 'AI_GENERATED',
-    // 사주 정보 기반으로 AI가 생성
-  },
-  [FortuneCategory.COMPATIBILITY]: {
-    type: 'AI_GENERATED',
-    // 사주 정보 기반으로 AI가 생성
-  },
-  [FortuneCategory.TAROT]: {
-    type: 'STATIC',
-    content: '타로 카드로 무엇을 알고 싶으신가요? 질문을 구체적으로 알려주세요.',
-  },
-  [FortuneCategory.CAREER]: {
-    type: 'AI_GENERATED',
-    // 사주 정보 기반으로 AI가 생성
-  },
-  [FortuneCategory.LUCKY_DAY]: {
-    type: 'AI_GENERATED',
-    // 사주 정보 기반으로 AI가 생성
-  },
-  [FortuneCategory.NAMING]: {
-    type: 'STATIC',
-    content: '작명을 원하시는 분의 생년월일시와 성별을 알려주세요.',
-  },
-
-  // DAILY
-  [FortuneCategory.DAILY]: null,
+/** 대화·연결 문서가 없는 세션에서만 표시하고 대화 기록에는 저장하지 않는다. */
+export const INITIAL_CHAT_GUIDES: Record<FortuneCategory, string> = {
+  SAJU: '사주에서 가장 궁금한 점이나 지금 고민하는 선택을 알려주세요.',
+  NEW_YEAR: '몇 년의 운세가 궁금하신가요? 그해에 계획한 일이 있다면 함께 적어주세요.',
+  MONEY: '지금 가장 고민되는 돈 문제는 무엇인가요? 예정된 지출이나 입금일이 있으면 함께 알려주세요.',
+  HAND: '손목부터 손가락 아래까지 밝게 찍은 손바닥 사진을 보내주세요. 사진 대신 궁금한 선의 위치와 모양을 글로 설명해도 됩니다.',
+  FACE: '밝은 곳에서 찍은 정면 사진을 보내거나 궁금한 표정과 특징을 글로 설명해 주세요. 어떤 상황에서의 인상이 궁금하신가요?',
+  TOJEONG: '어느 해의 흐름을 볼까요? 특히 궁금한 달이나 중요한 일정을 알려주세요.',
+  BREAK_UP: '마지막으로 어떤 대화를 나누셨나요? 지금 다시 연락할지, 마음을 정리할지 등 고민되는 점을 알려주세요.',
+  CAR_PURCHASE: '차가 필요한 이유와 구매를 망설이는 부분을 알려주세요. 견적이 있다면 월 납입액부터 적어도 좋습니다.',
+  BUSINESS: '어떤 사업을 하고 계시거나 준비 중인가요? 지금 내려야 할 결정을 알려주세요.',
+  INVESTMENT: '어떤 투자 결정을 고민하시나요? 이 돈이 다시 필요한 시점이 있다면 함께 알려주세요.',
+  LOVE: '지금 어떤 관계에서 무엇이 가장 궁금하신가요? 최근 기억에 남은 대화부터 적어도 좋습니다.',
+  DREAM: '꿈에서 가장 선명하게 기억나는 장면은 무엇인가요? 깼을 때 어떤 기분이었는지도 알려주세요.',
+  LUCKY_NUMBER: '넣거나 빼고 싶은 숫자가 있나요? 없으면 “한 조합 추천해 주세요”라고 적어주세요. 모든 조합의 당첨 확률은 같습니다.',
+  MOVING: '이사나 매매를 두고 어떤 선택을 고민하시나요? 계약 만기나 입주 예정일을 함께 알려주세요.',
+  TRAVEL: '어디로 언제 떠날 계획인가요? 후보지가 여러 곳이라면 함께 적어주세요.',
+  COMPATIBILITY: '두 분은 어떤 사이인가요? 잘 맞는지 궁금했던 구체적인 상황을 들려주세요.',
+  TAROT: '카드로 풀어 보고 싶은 질문과 뽑은 카드 이름을 알려주세요. 방향을 안다면 함께 적어주세요.',
+  CAREER: '현재 일에서 무엇을 바꾸고 싶으신가요? 고민 중인 선택지가 있다면 함께 알려주세요.',
+  LUCKY_DAY: '어떤 일을 위한 날짜인가요? 연도를 포함해 가능한 기간을 알려주세요.',
+  NAMING: '사람 이름, 상호, 활동명 중 어떤 이름을 지을까요? 성씨나 원하는 느낌이 있다면 함께 알려주세요.',
+  DAILY: '오늘 가장 신경 쓰이는 일정이나 결정할 일이 무엇인가요?',
 };
