@@ -113,7 +113,17 @@ export class GeminiService implements IAIService {
 
       // Gemini가 작은따옴표 앞에 JSON에 없는 이스케이프를 간혹 추가한다.
       // 유효한 이중 역슬래시와 그 외 JSON 문법은 보존한다.
-      const parsed = JSON.parse(cleanedResponse.replace(/\\\\|\\'/g, token => token === "\\'" ? "'" : token));
+      const json = cleanedResponse.replace(/\\\\|\\'/g, token => token === "\\'" ? "'" : token);
+      let parsed;
+      try {
+        parsed = JSON.parse(json);
+      } catch (error) {
+        // 본문 속 인용부호만 복구한다. 잘린 응답이나 필드가 더 있는 객체는 거부한다.
+        const parts = /^\s*\{\s*"message"\s*:\s*"([^{}]*)"\s*,\s*"nextQuestions"\s*:\s*(\[[^\]]*\])\s*\}\s*$/s.exec(json);
+        if (!parts || /"\s*,\s*"[^"]+"\s*:/.test(parts[1]!)) throw error;
+        const repaired = parts[1]!.replace(/\\.|"/gs, token => token === '"' ? '\\"' : token);
+        parsed = { message: JSON.parse('"' + repaired + '"'), nextQuestions: JSON.parse(parts[2]!) };
+      }
 
       // 유효성 검증 (프롬프트 버전에 따라 스키마가 다를 수 있음)
       // V2: { message, nextQuestions? }
@@ -121,7 +131,7 @@ export class GeminiService implements IAIService {
         if (!Array.isArray(parsed.nextQuestions)) {
           parsed.nextQuestions = [];
         }
-        return normalizeChatResponseCopy(parsed as ChatResponse, params.category, params.userData, params.userInput, params.previousContext);
+        return normalizeChatResponseCopy(parsed as ChatResponse, params.category, params.userData, params.userInput, params.previousContext, Boolean(params.image));
       }
 
       // V1 수신 시 V2로 변환 (프롬프트는 message+nextQuestions만 요구하나, 모델이 구 형식으로 올 경우 한 덩어리로 합침)
@@ -134,7 +144,7 @@ export class GeminiService implements IAIService {
           .join(' ');
         const oneBlock = extra ? `${parsed.summary}\n\n${extra}` : parsed.summary;
         const nextQuestions = Array.isArray(parsed.nextQuestions) ? parsed.nextQuestions : [];
-        return normalizeChatResponseCopy({ message: oneBlock, nextQuestions } as ChatResponse, params.category, params.userData, params.userInput, params.previousContext);
+        return normalizeChatResponseCopy({ message: oneBlock, nextQuestions } as ChatResponse, params.category, params.userData, params.userInput, params.previousContext, Boolean(params.image));
       }
 
       throw new Error('Gemini 응답 형식이 올바르지 않습니다. message 또는 summary 필드가 필요합니다.');

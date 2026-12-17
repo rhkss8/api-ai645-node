@@ -1,3 +1,4 @@
+import { constrainedAnswer } from './chatConstraints';
 import { costAdvice } from './chatCosts';
 import { checkNumberAdvice } from './numberAdvice';
 import { calendarAdvice } from './chatCalendar';
@@ -84,7 +85,7 @@ export function normalizeDocumentResponseCopy(response: DocumentResponse, catego
   return normalized;
 }
 
-export function normalizeChatResponseCopy(response: ChatResponse, category?: string, profile?: Record<string, unknown>, input = '', history = ''): ChatResponse {
+export function normalizeChatResponseCopy(response: ChatResponse, category?: string, profile?: Record<string, unknown>, input = '', history = '', hasImage = false): ChatResponse {
   if (isChatResponseV2(response)) {
     const message = normalizeLineCopy(response.message);
     if (!message) throw new Error('운세 상담 답변이 비어 있습니다.');
@@ -113,6 +114,7 @@ export function normalizeChatResponseCopy(response: ChatResponse, category?: str
       answer = '반환 예정일과 잔금일이 다르다는 사실만으로 계약 위반을 단정할 수 없습니다. “잔금일이 보증금 반환 예정일보다 빨라서요. 반환일을 앞당길 수 있을까요?”라고 먼저 협의하세요. 어렵다면 잔금일 변경 가능 여부를 확인하고 합의한 날짜와 금액을 서면으로 남기세요.';
     }
     if (category === 'CAR_PURCHASE' || category === 'CAREER') answer = costAdvice(category, input) ?? answer;
+    if (category) answer = constrainedAnswer(category, input, history, answer, hasImage);
     const suggestions = category === 'SAJU' || answer === message ? chatSuggestions(answer, response.nextQuestions, category, input) : [];
     return {
       ...response,

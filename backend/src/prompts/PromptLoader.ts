@@ -91,6 +91,10 @@ export function loadPrompt(category: FortuneCategory, mode: SessionMode, params:
   if (yearly && !bridge) guidance.push('대상 연도는 ' + year + '년이다. 현재 간지를 대상 연도의 간지로 대신 쓰지 않는다.');
   if (chat) {
     guidance.push(consultation);
+    guidance.push('사용자의 정정과 금지 조건을 우선한다. 한 줄, 한 문장 요청에는 부연 없이 답한다. 부정한 사실을 전제로 삼지 않는다. 이전 답변을 사용자의 사실로 간주하지 않는다. 금액 단위가 생략되면 가정을 밝힌다.');
+    if (category === FortuneCategory.LOVE) guidance.push('거절하는 주체와 받은 주체를 구분한다. 재약속을 빼달라면 다음 기회, 나중에 연락 등 여지도 제안하지 않는다.');
+    if (category === FortuneCategory.TRAVEL) guidance.push('항공편 시각만으로 공항 이동이나 도착 시각을 지어내지 않는다. 숙소 출발, 공항 도착, 탑승 마감, 이륙 순서를 검산한다.');
+    if (category === FortuneCategory.MONEY) guidance.push('주 예산의 최대 지출액은 원 미만을 버린다. 올림해 예산을 넘기지 않는다.');
     if (category === FortuneCategory.LUCKY_DAY) {
       const weekends = weekendFacts(params.userInput);
       if (weekends) guidance.push(weekends + ' 위 달력과 일치하는 후보를 요일별로 좁힌다. 실시간 예약 가능 여부는 알 수 없다.');

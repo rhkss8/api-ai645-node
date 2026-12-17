@@ -10,7 +10,7 @@ const names: Record<Category, string> = {
   FACE: '관상운세|얼굴사진|관상사진|관상|얼굴운',
   TOJEONG: '토정비결|토정',
   BREAK_UP: '헤어진연인재회|재회운|재회|이별운',
-  CAR_PURCHASE: '자동차구매|차량구매|차구매|신차구입|차구입',
+  CAR_PURCHASE: '(?:자동차|차량|신차|차)(?:구매|구입)운?',
   BUSINESS: '사업운|창업운|사업상담|창업상담|사업|창업',
   INVESTMENT: '투자상담|투자운|주식운|투자',
   LOVE: '연애운|애정운|연애상담|연애',
