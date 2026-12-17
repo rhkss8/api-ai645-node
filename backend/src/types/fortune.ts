@@ -176,7 +176,7 @@ export interface ChatResponseV2 {
   suggestPayment?: boolean; // 결제 연장 제안 여부
 }
 
-export type ChatResponse = ChatResponseV1 | ChatResponseV2;
+export type ChatResponse = (ChatResponseV1 | ChatResponseV2) & { activeCategory?: FortuneCategory };
 
 export function isChatResponseV2(response: ChatResponse): response is ChatResponseV2 {
   return typeof (response as any)?.message === 'string';

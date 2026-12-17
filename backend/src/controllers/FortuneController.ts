@@ -26,7 +26,8 @@ import { readDailyGrant, assertDailyGenerationAvailable } from '../services/Dail
 import { PaymentService } from '../services/PaymentService';
 import { chatSuggestions, isUserRequest } from '../utils/chatSuggestions';
 import { FortuneGPTService } from '../services/FortuneGPTService';
-import { INITIAL_CHAT_GUIDES } from '../data/fortuneProducts';
+import { savedTopic } from '../utils/categoryDetection';
+import { INITIAL_CHAT_GUIDES, INITIAL_CHAT_QUESTIONS } from '../data/fortuneProducts';
 import { HongsiUnit, FortuneProductType } from '../types/fortune';
 import { CustomError } from '../middlewares/errorHandler';
 import {
@@ -1029,13 +1030,14 @@ export class FortuneController {
                   }
                 }
 
+                const activeCategory = savedTopic(parsedAiOutput, sessionRecord.category as FortuneCategory);
                 return {
                   id: chat.id,
                   sessionId: chat.sessionId,
                   userInput: chat.userInput || '',
                   // 빈 질문 목록도 이번 답변의 의도다. 이전 추천을 되살리지 않는다.
                   aiOutput: parsedAiOutput && typeof parsedAiOutput === 'object'
-                    ? { ...parsedAiOutput, nextQuestions: chatSuggestions(parsedAiOutput.message ?? parsedAiOutput.summary, parsedAiOutput.nextQuestions, sessionRecord.category, chat.userInput) }
+                    ? { ...parsedAiOutput, activeCategory, nextQuestions: chatSuggestions(parsedAiOutput.message ?? parsedAiOutput.summary, parsedAiOutput.nextQuestions, activeCategory, chat.userInput) }
                     : parsedAiOutput,
                   elapsedTime: chat.elapsedTime || 0,
                   isPaid: chat.isPaid || false,
@@ -1047,7 +1049,7 @@ export class FortuneController {
                 const message = INITIAL_CHAT_GUIDES[sessionRecord.category as FortuneCategory];
                 if (message) return [{
                   id: 'initial_guide', sessionId: payload.sessionId, userInput: '',
-                  aiOutput: { message, nextQuestions: [] }, elapsedTime: 0,
+                  aiOutput: { message, nextQuestions: INITIAL_CHAT_QUESTIONS[sessionRecord.category as FortuneCategory] }, elapsedTime: 0,
                   isPaid: false, createdAt: sessionRecord.createdAt,
                 }];
               }

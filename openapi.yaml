@@ -1626,12 +1626,12 @@ paths:
                   example: session_clx1234567890
                 message:
                   type: string
-                  description: 사용자 메시지. 손금 이미지만 보내는 경우 생략 가능
+                  description: 사용자 메시지. 손금·관상 이미지만 보내는 경우 생략 가능
                   example: 손금 사진을 보고 연애운을 알려주세요.
                 image:
                   type: string
                   format: binary
-                  description: 손금 상담용 이미지 파일 (저장하지 않고 메모리에서만 처리)
+                  description: 현재 손금·관상 상담용 이미지 파일 (저장하지 않고 메모리에서만 처리)
       responses:
         '200':
           description: 응답 생성 성공
@@ -1648,6 +1648,9 @@ paths:
                       message:
                         type: string
                         description: 점술가가 말하듯 자연스럽게 이어지는 답변 텍스트
+                      activeCategory:
+                        type: string
+                        description: 서버에서 판정한 현재 상담 주제. 원래 상품과 이용권은 유지합니다.
                       nextQuestions:
                         type: array
                         items:
@@ -2189,7 +2192,9 @@ paths:
                         type: array
                         items:
                           type: object
-                        description: 최근 5개 채팅 기록 (채팅형 세션일 경우)
+                        description: >-
+                          최근 5개 채팅 기록. aiOutput.activeCategory는 해당 답변의 상담 주제,
+                          initial_guide는 대화 전 안내입니다.
                       cta:
                         type: object
                         properties:

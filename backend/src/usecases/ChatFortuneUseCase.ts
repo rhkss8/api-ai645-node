@@ -10,8 +10,8 @@ import { IConversationLogRepository } from '../repositories/IConversationLogRepo
 import { FortuneGPTService } from '../services/FortuneGPTService';
 import { IdGenerator } from '../utils/idGenerator';
 import { ChatResponse, FortuneCategory, FortuneErrorCode, isChatResponseV2, SessionMode } from '../types/fortune';
-import { isCategoryMismatch, getSuggestedCategories } from '../utils/categoryDetection';
-import { CATEGORY_NAMES } from '../data/fortuneProducts';
+import { routeTopic, topicHistory } from '../utils/categoryDetection';
+import { INITIAL_CHAT_GUIDES } from '../data/fortuneProducts';
 import { CustomError } from '../middlewares/errorHandler';
 import { buildMeaninglessChatResponse, isMeaninglessChatInput } from '../utils/chatInputGuard';
 import {
@@ -54,18 +54,6 @@ export class ChatFortuneUseCase {
 
     if (session.mode !== SessionMode.CHAT) {
       throw new CustomError('채팅 세션이 아닙니다.', 400, 'INVALID_REQUEST' as FortuneErrorCode);
-    }
-
-    const imageEnabledCategories = new Set<FortuneCategory>([
-      FortuneCategory.HAND,
-      FortuneCategory.FACE,
-    ]);
-    if (image && !imageEnabledCategories.has(session.category)) {
-      throw new CustomError(
-        '이미지 업로드는 현재 손금/관상 상담에서만 지원됩니다.',
-        400,
-        'INVALID_REQUEST' as FortuneErrorCode,
-      );
     }
 
     const now = new Date();
@@ -134,39 +122,26 @@ export class ChatFortuneUseCase {
 
     const startTime = Date.now();
 
-    // 사진만 보낸 턴도 재진입 시 빈 가이드 행으로 제외되지 않도록 한다.
-    if (image && !userInput.trim()) userInput = session.category === FortuneCategory.HAND
-      ? '첨부한 손바닥 사진을 봐주세요.' : '첨부한 얼굴 사진을 봐주세요.';
-    if (!image && isMeaninglessChatInput(userInput)) {
-      const chatResponse = buildMeaninglessChatResponse();
-      const logId = IdGenerator.generateConversationLogId();
-      const log = ConversationLog.create(
-        logId,
-        sessionId,
-        userInput,
-        JSON.stringify(chatResponse),
-        0,
-        false,
-      );
-
-      await this.logRepository.create(log, requestedAt);
-
-      return {
-        response: chatResponse,
-        session,
-        effectiveRemainingSeconds: accountSec,
-      };
-    }
-
-    // 카테고리 이탈 감지
-    const categoryMismatch = isCategoryMismatch(session.category, userInput);
-
-    // 이전 대화 맥락 조회 (슬림화: 최근 N턴, message/summary만, 길이 상한)
-    const previousLogs = await this.logRepository.findBySessionId(sessionId);
     const bridge = session.userData?.documentBridge;
-    let previousContext = sajuHistory(previousLogs, bridge ? bridge.attachedAt ?? '' : undefined);
-    let userData = session.userData;
-    if (bridge) {
+    const logs = await this.logRepository.findBySessionId(sessionId);
+    const { current, byTopic } = topicHistory(logs, session.category, bridge ? bridge.attachedAt ?? '' : undefined);
+    const route = routeTopic(userInput, current, session.category);
+    // 첨부에 대한 연애·재물 등 세부 요청은 현재 사진을 해석하는 범위다.
+    const photoDetail = image && [FortuneCategory.MONEY, FortuneCategory.LOVE, FortuneCategory.CAREER].includes(route.category)
+      && !/말고|대신|전환|바꿔|돌아/.test(userInput);
+    const activeCategory = photoDetail ? current : route.category;
+    if (image && (current !== activeCategory || ![FortuneCategory.HAND, FortuneCategory.FACE].includes(activeCategory))) {
+      throw new CustomError('사진은 손금 또는 관상으로 전환한 뒤 첨부해 주세요.', 400, 'INVALID_REQUEST');
+    }
+    if (image && !userInput.trim()) userInput = activeCategory === FortuneCategory.HAND
+      ? '첨부한 손바닥 사진을 봐주세요.' : '첨부한 얼굴 사진을 봐주세요.';
+
+    const originalTopic = activeCategory === session.category;
+    const history = byTopic.get(activeCategory) ?? [];
+    let previousContext = sajuHistory(history);
+    // 다른 주제에 이전 문서·요청을 넘기지 않는다. 문서 전용 세션은 별도 명식도 재사용하지 않는다.
+    let userData = bridge ? undefined : session.userData;
+    if (originalTopic && bridge) {
       // 세션에 원문을 복사하지 않고 매번 소유권과 만료를 확인한다.
       const document = typeof bridge.sourceDocumentId === 'string'
         ? await this.prisma.documentResult.findFirst({
@@ -181,39 +156,29 @@ export class ChatFortuneUseCase {
       } };
     }
     const seedContext =
-      !bridge && session.userInput && session.userInput.trim() && session.userInput.trim() !== userInput.trim()
+      originalTopic && !bridge && session.userInput && session.userInput.trim() && session.userInput.trim() !== userInput.trim()
         ? [
             '이 세션은 아래 초기 요청으로 시작되었다. 현재 질문이 후속 질문이라면 이 초기 요청의 핵심 맥락을 잊지 말고 함께 반영하라.',
             `초기 요청: ${session.userInput.trim()}`,
           ].join('\n')
         : undefined;
 
-    const currentCategoryName = CATEGORY_NAMES[session.category] || session.category;
-    const mismatchContext = !bridge && categoryMismatch
-      ? (() => {
-          const suggestions = getSuggestedCategories(session.category, 3);
-          const suggestedNames = suggestions.map((c) => CATEGORY_NAMES[c] || c);
-          return [
-            `현재 상담 세션 카테고리는 "${currentCategoryName}"입니다.`,
-            '사용자가 다른 주제를 섞어 물어봐도 첫 문장에서 거절하지 말고, 현재 세션 맥락과 겹치는 핵심 의도부터 최대한 자연스럽게 이어서 답변하세요.',
-            '완전히 다른 전문 영역이라 현재 세션으로 답하기 어렵다면, 지금 세션 기준으로 답할 수 있는 부분을 먼저 짚고 답변 마지막에만 짧게 다른 카테고리 세션을 권하세요.',
-            '세션 이탈 자체를 강조하지 말고, 사용자가 왜 그 질문을 했는지의 흐름을 먼저 읽어 답변하세요.',
-            `필요하면 관련 카테고리 예시로 ${suggestedNames.join(', ')} 정도만 가볍게 언급하세요.`,
-          ].join('\n');
-        })()
-      : undefined;
-    const effectivePreviousContext = [seedContext, previousContext, mismatchContext].filter(Boolean).join('\n\n') || undefined;
-
-    // GPT 응답 생성
+    const effectivePreviousContext = [seedContext, previousContext].filter(Boolean).join('\n\n') || undefined;
     let chatResponse: ChatResponse;
     try {
-      chatResponse = await this.gptService.generateChatResponse(
-        session.category,
-        userInput,
-        effectivePreviousContext,
-        userData,
-        image,
-      );
+      if (!image && isMeaninglessChatInput(userInput)) {
+        chatResponse = buildMeaninglessChatResponse();
+      } else if (!image && route.clarify) {
+        chatResponse = { message: '어떤 주제로 바꿀까요? 궁금한 운세나 고민을 적어주세요.', nextQuestions: [] };
+      } else if (!image && route.bare && !(originalTopic && bridge) && !history.length) {
+        chatResponse = { message: INITIAL_CHAT_GUIDES[activeCategory], nextQuestions: [] };
+      } else {
+        chatResponse = await this.gptService.generateChatResponse(
+          activeCategory, userInput, effectivePreviousContext, userData, image,
+        );
+      }
+      // 실제 응답과 저장 기록에서 동일한 주제를 사용한다. 모델의 메타데이터를 신뢰하지 않는다.
+      chatResponse = { ...chatResponse, activeCategory };
     } catch (error: any) {
       console.error('[채팅 응답 생성] AI 서비스 실패:', error);
       
