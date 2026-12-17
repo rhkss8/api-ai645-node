@@ -93,3 +93,16 @@ test('번호 모순은 모델이 임의로 한 쪽을 골라도 재확인',()=>{
   assert.match(r.message,/나누어 알려주세요/);
   assert.deepEqual(r.nextQuestions,[]);
 });
+test('운영 재진입 뒤 직전 상호 순서로 인사하고 면접 예문을 되묻지 않는다',()=>{
+ const history='Q: 책 글 숲 빼고 책방 두 글자 상호 두 개만\nA: 여백, 갈피';
+ const greeting=q=>answer('NAMING',q,'오답',history).message;
+ assert.match(greeting('두 번째 후보로 전화 인사말 알려줘'),/갈피입니다/);
+ assert.match(greeting('첫 번째로 전화 인사'),/여백입니다/);
+ assert.equal(greeting('첫 번째 말고 두 번째로 전화 인사'),'오답');
+ const input='강점을 면접에서 말할 한 문장만. 설명 금지';
+ const message='현재 고민 중이신 구체적인 선택이나 상황을 말씀해 주시면 사주 원국을 바탕으로 현실적인 방향을 함께 짚어보겠습니다.';
+ assert.match(answer('SAJU',input,message).message,/생년월일/);
+ assert.match(answer('SAJU',input,'주의하세요. “저는 강점을 활용합니다.”').message,/주의하세요/);
+ const profile={birthDate:'1990-01-01',birthTime:'unknown',gender:'male',solarLunar:'solar'};
+ assert.match(normalize({message,nextQuestions:[]},'SAJU',profile,input).message,/^저는 [^.]+합니다\.$/);
+});

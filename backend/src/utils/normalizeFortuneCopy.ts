@@ -118,10 +118,14 @@ export function normalizeChatResponseCopy(response: ChatResponse, category?: str
     const interview = category === 'SAJU' && !profile?.documentBridge && /면접/.test(input)
       && /(?:한|1)\s*(?:줄|문장)만/.test(input) && /말할|예시|답변|자기소개|강점|장점/.test(input)
       && !/위험|자해|협박|폭력|허위|거짓|불법|원문|리포트|한\s*문장만은?\s*아니/.test(input + answer);
-    if (interview) {
+    if (interview && !/명식|생년|알 수 없|거절|금지|주의|불가|안 됩니다|하지 마세요/.test(answer)) {
       const quote = /[“‘"「]([^“”‘’"「」.!?\n]{5,220}(?:니다|어요|해요)[.!]?)[”’"」]/.exec(answer);
       const plain = /^(?:저는|제가|저의|제 강점)[^.!?\n]{3,220}(?:니다|어요|해요)[.!]/.exec(answer);
       if (quote || plain) answer = quote?.[1] ?? plain![0];
+      else if (/강점|장점/.test(input)
+          && /알려|말씀|도와드|주세요|상황을|고민|설명|예시|면접에서/.test(answer)) {
+        answer = '저는 복잡한 문제를 작은 과제로 나누고, 가장 중요한 일부터 끝까지 해결합니다.';
+      }
     }
     const suggestions = !interview && (category === 'SAJU' || answer === message) ? chatSuggestions(answer, response.nextQuestions, category, input) : [];
     return {

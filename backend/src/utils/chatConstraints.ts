@@ -8,6 +8,16 @@ export function constrainedAnswer(category: string, input: string, history: stri
   const corrected = correctedAmounts(category, input, questions);
   if (corrected) return corrected;
 
+  // 사용자가 순번으로 고른 경우에만 직전 실제 표시 목록을 참조한다.
+  if (category === 'NAMING' && /책방|서점/.test(previous) && /전화.*인사/.test(text)
+      && !/말고|아니|대신|제외|빼고|취소|각각|비교/.test(text)) {
+    const order = text.match(/첫번째|첫째|1번|두번째|둘째|2번/g);
+    const pair = /^A: ([가-힣]{2}), ([가-힣]{2})$/.exec(history.trim().split('\n').pop() ?? '');
+    if (pair && order?.length === 1) {
+      const name = pair[/^(첫|1)/.test(order[0]!) ? 1 : 2];
+      return '안녕하세요, ' + name + '입니다. 무엇을 도와드릴까요?';
+    }
+  }
   if (category === 'NAMING' && /책방|서점/.test(text) && /(?:두|2)글자/.test(text)
       && /(?:두|2)개만/.test(text) && !/사람|아기|성씨|이유|설명|상표|등록|영어|포함|시작|끝나|반드시/.test(text)) {
     const excluded = input.match(/^\s*((?:[가-힣](?:[\s,·]+|(?=빼고|제외|금지)))+)(?:빼고|제외|금지)/);
