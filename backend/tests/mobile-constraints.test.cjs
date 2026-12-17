@@ -53,3 +53,14 @@ test('Gemini 예시 본문의 따옴표 오류만 복구한다',async()=>{
   raw='{"message":"잘린 답변';
   await assert.rejects(send);
 });
+test('이사 첫 질문은 계약 위반을 가정한 모델 출력보다 실제 날짜 간격을 우선한다',()=>{
+  const q='잔금 4/15 보증금 받는날 4/20. 며칠 비어?';
+  const gap=input=>answer('MOVING',input,'계약 위반으로 내용증명을 보내세요.').message;
+  assert.match(gap(q),/반환은 4월 20일.*지급은 4월 15일.*5일 동안 자금 공백/);
+  assert.match(gap('보증금 4/15 잔금 4/20 며칠 여유야?'),/5일 여유/);
+  assert.match(gap('잔금 4/15 보증금 4/15 며칠 차이?'),/0일.*입금 시각/);
+  for (const extra of ['고소 가능해?', '소송 가능해?', '이거 불법이야?', '민사 책임 있어?']) {
+    assert.match(gap(q+extra),/단정할 수 없습니다/);
+  }
+  assert.doesNotMatch(gap('잔금 2/30 보증금 2/20 며칠 비어?'),/10일 동안/);
+});

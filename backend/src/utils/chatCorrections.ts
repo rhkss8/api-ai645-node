@@ -2,7 +2,7 @@
 export function correctedAmounts(category: string, input: string, questions: string[]): string | undefined {
   const text = input.replace(/\s+/g, '');
   if (category === 'MONEY') return budget(text, questions);
-  if (category === 'MOVING') return swappedDates(text, questions);
+  if (category === 'MOVING') return movingDates(text, questions);
   return undefined;
 }
 
@@ -55,20 +55,22 @@ function budget(text: string, questions: string[]) {
   return premise + '월 잔액은 ' + won(left) + '이고 주간 지출 상한은 ' + won(Math.floor(left * 12 / 52)) + '입니다.\n\n' + formula + ' 월 잔액 × 12 ÷ 52에서 원 미만은 버렸습니다.';
 }
 
-function swappedDates(text: string, questions: string[]) {
-  if (!/반대|맞바|뒤바|뒤집|서로바|바뀌|바뀐|바꼈/.test(text)
-    || !/날짜|두날|며칠|여유|먼저|잔금|보증금/.test(text)
-    || /\d|말고|아니|않|취소|대출|계약|손해|고소|개인/.test(text)) return;
-  const prior = [...questions].reverse().find(q => /\d/.test(q))?.replace(/\s+/g, '');
+function movingDates(text: string, questions: string[]) {
+  if (/말고|아니|않|취소|대출|계약|손해|위반|배상|고소|소송|고발|법|민사|형사|책임|처벌|이자|변호사|부당|신고|청구|개인|연체|지연|내용증명/.test(text)) return;
+  const swap = /반대|맞바|뒤바|뒤집|서로바|바뀌|바뀐|바꼈/.test(text);
+  if (swap) {
+    if (/\d/.test(text) || !/날짜|두날|며칠|여유|먼저|잔금|보증금/.test(text)) return;
+  } else if (!/며칠|몇일|비어|공백|여유|먼저|차이/.test(text)) return;
+  const prior = swap ? [...questions].reverse().find(q => /\d/.test(q))?.replace(/\s+/g, '') : text;
   if (!prior || /년|음력|말고|아니|취소/.test(prior) || prior.match(/\d+/g)?.length !== 4) return;
   const dates = [...prior.matchAll(/(잔금|보증금)(?:일|받는날|반환일?|지급일?|입금일?)?(?:은|는|이|가)?(\d{1,2})(?:월|\/)(\d{1,2})일?/g)];
-  const deposit = dates.find(m => m[1] === '잔금');
-  const balance = dates.find(m => m[1] === '보증금');
+  const deposit = dates.find(m => m[1] === (swap ? '잔금' : '보증금'));
+  const balance = dates.find(m => m[1] === (swap ? '보증금' : '잔금'));
   if (!deposit || !balance || Number(deposit[2]) !== Number(balance[2])) return;
   const month = Number(deposit[2]), first = Number(deposit[3]), last = Number(balance[3]);
   const limit = [31,28,31,30,31,30,31,31,30,31,30,31][month - 1];
   if (!limit || Math.min(first, last) < 1 || Math.max(first, last) > limit) return;
-  const updated = '처음 제시한 두 날짜를 맞바꾸면 보증금 반환은 ' + month + '월 ' + first + '일, 잔금 지급은 ' + month + '월 ' + last + '일입니다. ';
-  if (first === last) return updated + '같은 날이므로 입금 시각과 이체 한도를 확인하세요.';
+  const updated = (swap ? '처음 제시한 두 날짜를 맞바꾸면 ' : '') + '보증금 반환은 ' + month + '월 ' + first + '일, 잔금 지급은 ' + month + '월 ' + last + '일입니다. ';
+  if (first === last) return updated + '같은 날로 차이는 0일입니다. 입금 시각과 이체 한도를 확인하세요.';
   return updated + (first < last ? '보증금이 먼저 들어와 ' + (last - first) + '일 여유가 있습니다.' : '잔금이 먼저라 ' + (first - last) + '일 동안 자금 공백이 생깁니다.');
 }
